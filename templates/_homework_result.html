@@ -36,6 +36,26 @@
     </div>
   {% endif %}
 
+  {% if submission.criteria_scores %}
+    <div class="rounded-xl border border-indigo-100 bg-indigo-50 p-4">
+      <div class="text-xs font-bold text-indigo-800 mb-2">IB шалгуур (A–D)</div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+        {% for k in ['A','B','C','D'] %}
+          {% set item = submission.criteria_scores.get(k) if submission.criteria_scores else None %}
+          <div class="bg-white rounded-lg border p-2">
+            <div class="font-bold text-slate-700">Criterion {{ k }}</div>
+            <div class="text-indigo-700 font-semibold">
+              {% if item is mapping %}{{ item.get('score', item.get('level', '—')) }}{% elif item is not none %}{{ item }}{% else %}—{% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+      {% if submission.criteria_scores.get('comment') %}
+        <p class="text-xs text-slate-600 mt-2">{{ submission.criteria_scores.get('comment') }}</p>
+      {% endif %}
+    </div>
+  {% endif %}
+
   {% if test_results and test_results.get('load_error') %}
     <div class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
       {{ test_results.get('load_error') }}
@@ -55,7 +75,7 @@
               <span class="mt-0.5 text-rose-600 font-bold">✕</span>
               <span class="text-slate-700">
                 {{ t.name }}
-                {% if t.error %}<span class="block text-xs text-rose-600 mt-0.5">{{ t.error }}</span>{% endif %}
+                {% if t.error %}<span class="block text-xs text-rose-600 mt-0.5 font-mono">{{ t.error }}</span>{% endif %}
               </span>
             {% endif %}
           </li>
@@ -64,8 +84,8 @@
     </div>
   {% endif %}
 
-  <div class="rounded-xl border bg-slate-900 p-4 overflow-x-auto">
-    <div class="text-xs font-bold text-slate-300 mb-2">{% if homework.check_type == 'fixed' %}Илгээсэн хариулт{% else %}Илгээсэн код{% endif %}</div>
-    <pre class="text-xs text-slate-100 whitespace-pre-wrap font-mono">{{ submission.code }}</pre>
+  <div class="rounded-xl border border-slate-800 overflow-hidden bg-[#1e1e1e]">
+    <div class="px-4 py-2 text-xs font-bold text-slate-300 bg-[#252526] border-b border-[#333]">{% if homework.check_type == 'fixed' %}Илгээсэн хариулт{% else %}Илгээсэн код{% endif %}</div>
+    <pre class="m-0"><code class="language-python">{{ submission.code }}</code></pre>
   </div>
 </div>

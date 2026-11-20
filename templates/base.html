@@ -5,12 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EduPath - IB & Odoo ERP Learning</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/vs2015.min.css">
   <style>
     .inline-edit-only { display: none; }
     tr.editing .inline-view-only, .editing .inline-view-only { display: none !important; }
     tr.editing .inline-edit-only { display: inline !important; }
     .editing .inline-edit-only { display: block !important; }
     td .editing .inline-edit-only, div.editing > .inline-edit-only { display: block !important; }
+    pre code.hljs, pre.code-vscode { border-radius: 0.75rem; padding: 1rem; font-size: 0.8rem; line-height: 1.5; }
+    pre { margin: 0; }
+    .code-editor-like { background:#1e1e1e; color:#d4d4d4; border:1px solid #333; border-radius:0.75rem; }
   </style>
   <script>
     function editRow(btn) { btn.closest('tr').classList.add('editing'); }
@@ -57,5 +61,11 @@
   <footer class="text-center py-4 text-xs text-slate-400 border-t bg-white">
     EduPath Platform &copy; 2026. Powered by Google Gemini 2.5 Flash & IB Assessment Criteria.
   </footer>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      if (window.hljs) { document.querySelectorAll('pre code').forEach(function(el){ hljs.highlightElement(el); }); }
+    });
+  </script>
 </body>
 </html>

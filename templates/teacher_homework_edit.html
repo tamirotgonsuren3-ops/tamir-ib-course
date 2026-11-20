@@ -14,11 +14,18 @@
     <div class="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-sm">Тогтмол хариулт сонгосон бол хүлээгдэж буй хариултаа оруулна уу.</div>
   {% endif %}
 
-  <form action="/teacher/homework/{{ homework.id }}/edit" method="POST" class="bg-white p-6 rounded-2xl shadow-sm border space-y-5">
+  <form id="hwEditForm" action="/teacher/homework/{{ homework.id }}/edit" method="POST" class="bg-white p-6 rounded-2xl shadow-sm border space-y-5">
+    <input type="hidden" name="ib_criteria_json" id="ib_criteria_json" value="{{ ib_criteria_json }}">
+    <input type="hidden" name="source_excerpt" value="{{ homework.source_excerpt or '' }}">
+    <input type="hidden" name="ai_meta_json" value="{{ homework.ai_meta_json or '' }}">
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div class="md:col-span-2">
         <label class="block text-sm font-semibold mb-1">Гарчиг</label>
         <input type="text" name="title" required value="{{ homework.title }}" class="w-full px-3 py-2 border rounded-xl text-sm">
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-sm font-semibold mb-1">Эх сурвалж URL</label>
+        <input type="text" name="source_url" value="{{ homework.source_url or '' }}" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="https://...">
       </div>
       <div>
         <label class="block text-sm font-semibold mb-1">Дээд оноо</label>
@@ -65,7 +72,22 @@
 
     <div>
       <label class="block text-sm font-semibold mb-1">Эх код (заавал биш)</label>
-      <textarea name="starter_code" rows="8" class="w-full px-3 py-2 border rounded-xl text-sm font-mono">{{ homework.starter_code or '' }}</textarea>
+      <textarea name="starter_code" rows="8" class="w-full px-3 py-2 border rounded-xl text-sm font-mono code-editor-like">{{ homework.starter_code or '' }}</textarea>
+    </div>
+
+    <div class="border rounded-2xl p-4 bg-slate-50 space-y-3">
+      <h3 class="font-bold text-slate-800">IB шалгуур (A–D)</h3>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {% for k in ['A','B','C','D'] %}
+        {% set c = homework.ib_criteria.get(k, {}) if homework.ib_criteria else {} %}
+        <div class="bg-white border rounded-xl p-3 space-y-2">
+          <div class="font-semibold text-indigo-800">Criterion {{ k }}</div>
+          <input type="text" class="ib-name w-full px-2 py-1 border rounded text-sm" data-k="{{ k }}" value="{{ c.get('name','') }}" placeholder="Нэр">
+          <input type="text" class="ib-focus w-full px-2 py-1 border rounded text-sm" data-k="{{ k }}" value="{{ c.get('task_focus','') }}" placeholder="Даалгаврын чиглэл (task focus)">
+          <textarea class="ib-desc w-full px-2 py-1 border rounded text-sm" data-k="{{ k }}" rows="3" placeholder="Тодорхойлолт/descriptor">{{ c.get('descriptor','') }}</textarea>
+        </div>
+        {% endfor %}
+      </div>
     </div>
 
     <div id="testsSection" class="space-y-3">
@@ -81,7 +103,7 @@
               <input type="text" name="test_name" value="{{ t.name }}" placeholder="Тестийн нэр (заавал биш)" class="flex-1 px-3 py-2 border rounded-lg text-sm">
               <button type="button" class="remove-test text-xs px-2 py-1 rounded-lg border bg-white text-rose-600 hover:bg-rose-50">Устгах</button>
             </div>
-            <textarea name="test_code" rows="3" class="w-full px-3 py-2 border rounded-lg text-sm font-mono" placeholder="assert add(2, 3) == 5">{{ t.test_code }}</textarea>
+            <textarea name="test_code" rows="3" class="w-full px-3 py-2 border rounded-lg text-sm font-mono code-editor-like" placeholder="assert add(2, 3) == 5">{{ t.test_code }}</textarea>
           </div>
         {% endfor %}
       </div>
@@ -100,7 +122,7 @@
       <input type="text" name="test_name" placeholder="Тестийн нэр (заавал биш)" class="flex-1 px-3 py-2 border rounded-lg text-sm">
       <button type="button" class="remove-test text-xs px-2 py-1 rounded-lg border bg-white text-rose-600 hover:bg-rose-50">Устгах</button>
     </div>
-    <textarea name="test_code" rows="3" class="w-full px-3 py-2 border rounded-lg text-sm font-mono" placeholder="assert add(2, 3) == 5"></textarea>
+    <textarea name="test_code" rows="3" class="w-full px-3 py-2 border rounded-lg text-sm font-mono code-editor-like" placeholder="assert add(2, 3) == 5"></textarea>
   </div>
 </template>
 
@@ -129,7 +151,20 @@
       if (row) row.remove();
     }
   });
+  function syncIbJson() {
+    var obj = {};
+    ['A','B','C','D'].forEach(function(k){
+      obj[k] = {
+        name: (document.querySelector('.ib-name[data-k="'+k+'"]')||{}).value || '',
+        task_focus: (document.querySelector('.ib-focus[data-k="'+k+'"]')||{}).value || '',
+        descriptor: (document.querySelector('.ib-desc[data-k="'+k+'"]')||{}).value || ''
+      };
+    });
+    document.getElementById('ib_criteria_json').value = JSON.stringify(obj);
+  }
+
   checkType.addEventListener('change', applyType);
+  document.getElementById('hwEditForm').addEventListener('submit', syncIbJson);
   applyType();
 })();
 </script>

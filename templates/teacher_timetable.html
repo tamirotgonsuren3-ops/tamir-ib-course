@@ -49,7 +49,7 @@
           <td class="p-2 border font-bold bg-slate-50">{{ p }}-р цаг</td>
           {% for d in weekdays %}
             {% set day_index = loop.index0 %}
-            {% set slots = grid.get((day_index, p - 1), []) %}
+            {% set slots = grid.get((day_index, p), []) %}
             <td class="p-2 border align-top h-16">
               {% for s in slots %}
                 <div class="mb-1 p-1 rounded bg-indigo-50 text-indigo-800">

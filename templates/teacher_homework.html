@@ -18,9 +18,12 @@
       <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-3">
         <div class="flex justify-between items-start gap-3">
           <div>
+            <div class="flex items-center gap-2 mb-1">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800">Анги: {{ h.grade if h.grade else 'Бүх анги' }}</span>
+            </div>
             <h3 class="font-bold text-slate-800">{{ h.title }}</h3>
             <p class="text-xs text-slate-500 mt-1">
-              {{ h.grade if h.grade else 'Бүх анги' }} · Дээд оноо {{ h.max_score }}
+              Дээд оноо {{ h.max_score }}
               {% if h.due_date %} · Хугацаа {{ h.due_date.replace('T', ' ') }}{% endif %}
               · {% if h.check_type == 'fixed' %}Тогтмол хариулт{% else %}Тест код{% endif %}
             </p>

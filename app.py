@@ -25,6 +25,7 @@ from homework_engine import (
     clamp_score,
     DEFAULT_MAX_SCORE,
 )
+import homework_ai
 
 app = FastAPI(title="EduPath IB & Odoo ERP Learning Platform")
 
@@ -34,7 +35,8 @@ UPLOAD_IMAGES = os.path.join(BASE_DIR, "uploads", "quiz_images")
 UPLOAD_PHOTOS = os.path.join(BASE_DIR, "uploads", "photos")
 UPLOAD_CSV = os.path.join(BASE_DIR, "uploads", "data_analysis", "csv")
 UPLOAD_DOCX = os.path.join(BASE_DIR, "uploads", "data_analysis", "documents")
-for _upload_dir in (UPLOAD_LESSONS, UPLOAD_IMAGES, UPLOAD_PHOTOS, UPLOAD_CSV, UPLOAD_DOCX):
+UPLOAD_DISCIPLINE = os.path.join(BASE_DIR, "uploads", "discipline")
+for _upload_dir in (UPLOAD_LESSONS, UPLOAD_IMAGES, UPLOAD_PHOTOS, UPLOAD_CSV, UPLOAD_DOCX, UPLOAD_DISCIPLINE):
     os.makedirs(_upload_dir, exist_ok=True)
 
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
@@ -72,7 +74,7 @@ templates.env.filters["datetime"] = ts_to_datetime
 
 WEEKDAY_NAMES = ("Даваа", "Мягмар", "Лхагва", "Пүрэв", "Баасан", "Бямба", "Ням")
 CRITERION_LETTERS = ("A", "B", "C", "D")
-TERM_WEIGHTS = {"criteria": 0.5, "attendance": 0.2, "data_analysis": 0.3}
+TERM_WEIGHTS = {"criteria": 0.35, "attendance": 0.20, "homework": 0.15, "exam": 0.15, "data_analysis": 0.15}
 
 
 def _round1(value) -> float:
@@ -100,6 +102,27 @@ def _safe_upload_name(original, prefix: str, allowed: set[str]) -> str | None:
 
 def _is_upload(value) -> bool:
     return hasattr(value, "filename") and hasattr(value, "file")
+
+
+def _save_discipline_photo(upload) -> str | None:
+    if not _is_upload(upload) or not getattr(upload, "filename", ""):
+        return None
+    safe = _safe_upload_name(upload.filename, "discipline", {".jpg", ".jpeg", ".png", ".webp", ".gif"})
+    if not safe:
+        return None
+    path = os.path.join(UPLOAD_DISCIPLINE, safe)
+    with open(path, "wb") as buf:
+        shutil.copyfileobj(upload.file, buf)
+    return safe
+
+
+def _remove_discipline_photo(filename: str | None):
+    if not filename:
+        return
+    try:
+        os.remove(os.path.join(UPLOAD_DISCIPLINE, os.path.basename(str(filename))))
+    except OSError:
+        pass
 
 
 def _parse_date(value: str | None):
@@ -235,6 +258,10 @@ def init_db():
     _ensure_columns(c, "homework", {
         "check_type": "check_type TEXT DEFAULT 'tests'",
         "fixed_answer": "fixed_answer TEXT",
+        "source_url": "source_url TEXT",
+        "ib_criteria_json": "ib_criteria_json TEXT",
+        "source_excerpt": "source_excerpt TEXT",
+        "ai_meta_json": "ai_meta_json TEXT",
     })
     c.execute("UPDATE homework SET check_type = 'tests' WHERE check_type IS NULL OR check_type = ''")
     c.execute('''CREATE TABLE IF NOT EXISTS homework_tests (
@@ -257,6 +284,9 @@ def init_db():
         checked_at INTEGER,
         UNIQUE(homework_id, student_id)
     )''')
+    _ensure_columns(c, "homework_submissions", {
+        "criteria_scores_json": "criteria_scores_json TEXT",
+    })
     # Ирц, сахилга бат, урамшуулал
     c.execute('''CREATE TABLE IF NOT EXISTS attendance_config (
         grade TEXT PRIMARY KEY,
@@ -291,6 +321,9 @@ def init_db():
         created_by INTEGER,
         created_at INTEGER
     )''')
+    _ensure_columns(c, "discipline_records", {
+        "photo_path": "photo_path TEXT",
+    })
     c.execute(
         "CREATE INDEX IF NOT EXISTS idx_discipline_student_date ON discipline_records(student_id, date)"
     )
@@ -579,6 +612,23 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
     setting = _attendance_setting(db, term_id, grade_id, lesson_id)
     placeholders = ",".join("?" for _ in sessions) or "NULL"
 
+    term = db.execute("SELECT start_date, end_date FROM academic_terms WHERE id = ?", (term_id,)).fetchone()
+    term_start = (term["start_date"] if term else "") or "0000-01-01"
+    term_end = (term["end_date"] if term else "") or "9999-12-31"
+    grade_name = _grade_name(db, grade_id)
+
+    # Grade-wide components (not lesson-specific) are normalized by lesson count in term to avoid double counting.
+    lesson_count = db.execute(
+        "SELECT COUNT(DISTINCT lesson_id) FROM lesson_sessions WHERE term_id = ? AND grade_id = ?",
+        (term_id, grade_id),
+    ).fetchone()[0] or 0
+    if not lesson_count:
+        lesson_count = db.execute(
+            "SELECT COUNT(DISTINCT lesson_id) FROM lesson_timetables WHERE term_id = ? AND grade_id = ?",
+            (term_id, grade_id),
+        ).fetchone()[0] or 0
+    lesson_count = max(1, int(lesson_count))
+
     attendance_points = db.execute(
         f"SELECT COALESCE(SUM(points), 0) FROM attendance_marks WHERE session_id IN ({placeholders}) AND student_id = ?",
         (*sessions, student_id),
@@ -614,11 +664,65 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
     da_100 = min(100.0, round(float(da_score) / max(1, da_max) * 100, 1)) if da_max else 0.0
     da_ib = round(da_100 / 12.5, 1)
 
+    # Homework scores (grade-wide, attributed to term by due_date/created_at)
+    homework_rows = db.execute(
+        """SELECT h.id, h.max_score, hs.score
+           FROM homework h
+           LEFT JOIN homework_submissions hs ON hs.homework_id = h.id AND hs.student_id = ?
+           WHERE lower(h.grade) = lower(?)
+             AND COALESCE(h.is_active, 1) = 1
+             AND (
+               (h.due_date IS NOT NULL AND h.due_date != '' AND substr(h.due_date,1,10) >= ? AND substr(h.due_date,1,10) <= ?)
+               OR ((h.due_date IS NULL OR h.due_date = '') AND date(h.created_at, 'unixepoch') >= ? AND date(h.created_at, 'unixepoch') <= ?)
+             )""",
+        (student_id, grade_name, term_start, term_end, term_start, term_end),
+    ).fetchall()
+    hw_total = 0.0
+    hw_count = 0
+    for hw in homework_rows:
+        hw_max = max(1, int(hw["max_score"] or 0))
+        hw_score = float(hw["score"] or 0) if hw["score"] is not None else 0.0
+        hw_total += min(100.0, hw_score / hw_max * 100.0)
+        hw_count += 1
+    homework_100 = round(hw_total / hw_count, 1) if hw_count else 0.0
+
+    # Exam/quiz scores (lesson-specific): submissions for quizzes of this lesson
+    exam_rows = db.execute(
+        """SELECT s.total_score
+           FROM submissions s
+           JOIN quizzes q ON q.id = s.quiz_id
+           LEFT JOIN quiz_attempts qa ON qa.quiz_id = s.quiz_id AND qa.student_id = s.student_id
+           WHERE s.student_id = ? AND q.lesson_id = ?
+             AND (qa.submitted_at IS NULL
+                  OR (date(qa.submitted_at, 'unixepoch') >= ? AND date(qa.submitted_at, 'unixepoch') <= ?))""",
+        (student_id, lesson_id, term_start, term_end),
+    ).fetchall()
+    exam_count = len(exam_rows)
+    exam_100 = round(sum(ib_to_100(r["total_score"]) for r in exam_rows) / exam_count, 1) if exam_count else 0.0
+
+    # Attendance bonuses and discipline penalties/rewards from discipline_records (grade-wide, within term)
+    discipline_rows = db.execute(
+        """SELECT COALESCE(SUM(CASE WHEN score_delta > 0 THEN score_delta ELSE 0 END), 0) as bonus,
+                  COALESCE(SUM(CASE WHEN score_delta < 0 THEN score_delta ELSE 0 END), 0) as penalty,
+                  COALESCE(SUM(score_delta), 0) as total
+           FROM discipline_records
+           WHERE student_id = ? AND lower(grade) = lower(?) AND date >= ? AND date <= ?""",
+        (student_id, grade_name, term_start, term_end),
+    ).fetchone()
+    attendance_bonus = _round1((discipline_rows["bonus"] if discipline_rows else 0) / lesson_count)
+    discipline_penalty = _round1((discipline_rows["penalty"] if discipline_rows else 0) / lesson_count)
+    discipline_adjust = _round1((discipline_rows["total"] if discipline_rows else 0) / lesson_count)
+
+    # Conduct is lesson/session-specific (negative). Discipline/attendance-bonus adjustments are grade-wide normalized.
+    adjustment_points = _round1(float(conduct_points) + discipline_adjust)
+
     computed_100 = round(
         criteria_100 * TERM_WEIGHTS["criteria"]
         + attendance_100 * TERM_WEIGHTS["attendance"]
+        + homework_100 * TERM_WEIGHTS["homework"]
+        + exam_100 * TERM_WEIGHTS["exam"]
         + da_100 * TERM_WEIGHTS["data_analysis"]
-        + float(conduct_points), 1,
+        + adjustment_points, 1,
     )
     computed_100 = max(0.0, min(100.0, computed_100))
     computed_ib = min(8.0, round(computed_100 / 12.5, 1))
@@ -649,6 +753,16 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
         "da_max": da_max,
         "da_100": da_100,
         "da_ib": da_ib,
+        "homework_100": homework_100,
+        "homework_count": hw_count,
+        "homework_ib": round(homework_100 / 12.5, 1),
+        "exam_100": exam_100,
+        "exam_count": exam_count,
+        "exam_ib": round(exam_100 / 12.5, 1),
+        "attendance_bonus": attendance_bonus,
+        "discipline_penalty": discipline_penalty,
+        "discipline_adjust": discipline_adjust,
+        "adjustment_points": adjustment_points,
         "computed_100": computed_100,
         "computed_ib": computed_ib,
         "final_100": final_100,
@@ -1223,6 +1337,42 @@ def _grade_in_background(submission_id: int):
         conn.close()
 
 
+def _safe_json_loads(value, default):
+    try:
+        if value is None or value == "":
+            return default
+        if isinstance(value, (dict, list)):
+            return value
+        return json.loads(value)
+    except Exception:
+        return default
+
+
+def _normalize_homework_ib(raw) -> dict:
+    default = {
+        "A": {"name": "Criterion A: Knowing and understanding", "task_focus": "", "descriptor": ""},
+        "B": {"name": "Criterion B: Inquiring and designing", "task_focus": "", "descriptor": ""},
+        "C": {"name": "Criterion C: Processing and evaluating", "task_focus": "", "descriptor": ""},
+        "D": {"name": "Criterion D: Reflecting and communicating", "task_focus": "", "descriptor": ""},
+    }
+    data = _safe_json_loads(raw, {})
+    if not isinstance(data, dict):
+        return default
+    out = {}
+    for k, meta in default.items():
+        v = data.get(k) or data.get(k.lower()) or {}
+        if isinstance(v, str):
+            v = {"descriptor": v}
+        if not isinstance(v, dict):
+            v = {}
+        out[k] = {
+            "name": str(v.get("name") or meta["name"]),
+            "task_focus": str(v.get("task_focus") or v.get("focus") or ""),
+            "descriptor": str(v.get("descriptor") or v.get("description") or ""),
+        }
+    return out
+
+
 def _parse_homework_form(form) -> tuple[Optional[dict], Optional[str]]:
     title = str(form.get("title") or "").strip()
     if not title:
@@ -1243,6 +1393,12 @@ def _parse_homework_form(form) -> tuple[Optional[dict], Optional[str]]:
         return None, "fixed"
     if check_type != "fixed":
         fixed_answer = None
+    source_url = str(form.get("source_url") or "").strip() or None
+    ib_criteria = _normalize_homework_ib(form.get("ib_criteria_json"))
+    # keep only if any content provided; but storing default structure is fine and useful for IB homework
+    ib_criteria_json = json.dumps(ib_criteria, ensure_ascii=False)
+    source_excerpt = str(form.get("source_excerpt") or "").strip() or None
+    ai_meta_json = str(form.get("ai_meta_json") or "").strip() or None
     return {
         "title": title,
         "description": str(form.get("description") or "").strip(),
@@ -1253,6 +1409,10 @@ def _parse_homework_form(form) -> tuple[Optional[dict], Optional[str]]:
         "check_mode": check_mode,
         "check_type": check_type,
         "fixed_answer": fixed_answer,
+        "source_url": source_url,
+        "ib_criteria_json": ib_criteria_json,
+        "source_excerpt": source_excerpt,
+        "ai_meta_json": ai_meta_json,
     }, None
 
 
@@ -1273,6 +1433,88 @@ def _save_homework_tests(c: sqlite3.Cursor, homework_id: int, form) -> None:
 
 
 # --- TEACHER HOMEWORK ---
+
+
+# --- HOMEWORK AI: extract content, generate with tests + IB criteria, memory ---
+
+@app.post("/teacher/homework/extract-source")
+async def teacher_homework_extract_source(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    form = await request.form()
+    url = str(form.get("url") or form.get("source_url") or "").strip()
+    result = homework_ai.extract_text_from_url(url)
+    return result
+
+
+@app.post("/teacher/homework/ai-generate")
+async def teacher_homework_ai_generate(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    form = await request.form()
+    topic = str(form.get("topic") or form.get("title") or "").strip()
+    if not topic:
+        raise HTTPException(status_code=400, detail="Сэдэв/тайлбар (topic) оруулна уу.")
+    source_url = str(form.get("source_url") or form.get("url") or "").strip()
+    source_content = str(form.get("source_content") or "").strip()
+    grade = str(form.get("grade") or "").strip().lower()
+    provider = str(form.get("provider") or "").strip().lower()
+    model = str(form.get("model") or "").strip()
+
+    if not provider:
+        if user.get("gemini_api_key"):
+            provider = "gemini"
+        elif user.get("deepseek_api_key"):
+            provider = "deepseek"
+        else:
+            provider = "ollama"
+
+    api_key = None
+    if provider == "gemini":
+        api_key = user.get("gemini_api_key")
+    elif provider == "deepseek":
+        api_key = user.get("deepseek_api_key")
+
+    try:
+        generated = homework_ai.generate_homework_ai(
+            provider=provider,
+            api_key=api_key,
+            model=model or None,
+            topic=topic,
+            grade=grade,
+            source_url=source_url,
+            source_content=source_content,
+            use_memory=True,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    try:
+        homework_ai.append_memory({
+            "teacher_id": user["id"],
+            "topic": topic[:300],
+            "source_url": source_url[:500],
+            "title": generated.get("title", "")[:200],
+            "grade": grade,
+            "test_count": len(generated.get("tests") or []),
+            "ib_criteria_keys": list((generated.get("ib_criteria") or {}).keys()),
+            "notes": (generated.get("teacher_notes") or "")[:300],
+            "provider": provider,
+        })
+    except Exception:
+        pass
+
+    generated["source_url"] = source_url
+    if source_content:
+        generated["source_excerpt"] = source_content[:4000]
+    generated["ai_meta"] = {"provider": provider, "model": model or "", "used_memory": True}
+    return generated
 
 @app.get("/teacher/homework", response_class=HTMLResponse)
 def teacher_homework_page(
@@ -1309,10 +1551,15 @@ def teacher_homework_new_page(
 ):
     if not user or user["role"] != "teacher":
         return RedirectResponse("/login")
+    default_ib = _normalize_homework_ib(None)
     return templates.TemplateResponse(
         request=request,
         name="teacher_homework_new.html",
-        context={"user": user},
+        context={
+            "user": user,
+            "default_ib_criteria": default_ib,
+            "default_ib_criteria_json": json.dumps(default_ib, ensure_ascii=False),
+        },
     )
 
 
@@ -1333,8 +1580,8 @@ async def teacher_homework_create(
     c.execute(
         """INSERT INTO homework
            (title, description, starter_code, max_score, due_date, grade, check_mode, check_type, fixed_answer,
-            created_by, created_at, is_active)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
+            source_url, ib_criteria_json, source_excerpt, ai_meta_json, created_by, created_at, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
         (
             data["title"],
             data["description"],
@@ -1345,6 +1592,10 @@ async def teacher_homework_create(
             data["check_mode"],
             data["check_type"],
             data["fixed_answer"],
+            data.get("source_url"),
+            data.get("ib_criteria_json"),
+            data.get("source_excerpt"),
+            data.get("ai_meta_json"),
             user["id"],
             int(time.time()),
         ),
@@ -1392,12 +1643,14 @@ def teacher_homework_detail(
     else:
         c.execute("SELECT * FROM users WHERE role = 'student' ORDER BY grade, surname, name")
     students = [dict(row) for row in c.fetchall()]
+    hw = dict(homework)
+    hw["ib_criteria"] = _normalize_homework_ib(homework["ib_criteria_json"] if "ib_criteria_json" in homework.keys() else None)
     return templates.TemplateResponse(
         request=request,
         name="teacher_homework_detail.html",
         context={
             "user": user,
-            "homework": homework,
+            "homework": hw,
             "tests": tests,
             "students": students,
             "submissions": submissions,
@@ -1421,10 +1674,17 @@ def teacher_homework_edit_page(
     c = db.cursor()
     c.execute("SELECT * FROM homework_tests WHERE homework_id = ? ORDER BY id", (homework_id,))
     tests = [dict(row) for row in c.fetchall()]
+    hw = dict(homework)
+    hw["ib_criteria"] = _normalize_homework_ib(homework["ib_criteria_json"] if "ib_criteria_json" in homework.keys() else None)
     return templates.TemplateResponse(
         request=request,
         name="teacher_homework_edit.html",
-        context={"user": user, "homework": homework, "tests": tests},
+        context={
+            "user": user,
+            "homework": hw,
+            "tests": tests,
+            "ib_criteria_json": json.dumps(hw["ib_criteria"], ensure_ascii=False),
+        },
     )
 
 
@@ -1452,7 +1712,8 @@ async def teacher_homework_update(
     c.execute(
         """UPDATE homework
            SET title = ?, description = ?, starter_code = ?, max_score = ?, due_date = ?, grade = ?,
-               check_mode = ?, check_type = ?, fixed_answer = ?
+               check_mode = ?, check_type = ?, fixed_answer = ?,
+               source_url = ?, ib_criteria_json = ?, source_excerpt = ?, ai_meta_json = ?
            WHERE id = ?""",
         (
             data["title"],
@@ -1464,6 +1725,10 @@ async def teacher_homework_update(
             data["check_mode"],
             data["check_type"],
             data["fixed_answer"],
+            data.get("source_url"),
+            data.get("ib_criteria_json"),
+            data.get("source_excerpt"),
+            data.get("ai_meta_json"),
             homework_id,
         ),
     )
@@ -1508,13 +1773,17 @@ def teacher_homework_submission(
         test_results = json.loads(submission["test_results_json"] or "{}")
     except Exception:
         test_results = {}
+    hw = dict(homework)
+    hw["ib_criteria"] = _normalize_homework_ib(homework["ib_criteria_json"] if "ib_criteria_json" in homework.keys() else None)
+    sub = dict(submission)
+    sub["criteria_scores"] = _safe_json_loads(sub.get("criteria_scores_json"), None)
     return templates.TemplateResponse(
         request=request,
         name="homework_result.html",
         context={
             "user": user,
-            "homework": homework,
-            "submission": submission,
+            "homework": hw,
+            "submission": sub,
             "test_results": test_results,
             "is_teacher": True,
         },
@@ -1782,11 +2051,12 @@ async def teacher_discipline_save(
         )
     if not note:
         note = "Хичээлд идэвхтэй оролцсон" if delta > 0 else "Сахилгын зөрчил"
+    photo_path = _save_discipline_photo(form.get("photo"))
     c.execute(
         """INSERT INTO discipline_records
-           (student_id, grade, date, note, score_delta, source, created_by, created_at)
-           VALUES (?, ?, ?, ?, ?, 'manual', ?, ?)""",
-        (student_id, grade, selected_date, note, delta, user["id"], int(time.time())),
+           (student_id, grade, date, note, score_delta, source, created_by, created_at, photo_path)
+           VALUES (?, ?, ?, ?, ?, 'manual', ?, ?, ?)""",
+        (student_id, grade, selected_date, note, delta, user["id"], int(time.time()), photo_path),
     )
     db.commit()
     return RedirectResponse(
@@ -1796,23 +2066,39 @@ async def teacher_discipline_save(
 
 
 @app.post("/teacher/discipline/{record_id}/edit")
-def teacher_discipline_edit(
-    record_id: int, grade: str = Form(""), date: str = Form(""), note: str = Form(""),
-    score_delta: str = Form(""), user: dict = Depends(get_current_user),
+async def teacher_discipline_edit(
+    record_id: int,
+    request: Request,
+    user: dict = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
 ):
     if not user or user["role"] != "teacher":
         raise HTTPException(status_code=403)
+    form = await request.form()
+    grade = str(form.get("grade") or "")
+    date = str(form.get("date") or "")
+    note = str(form.get("note") or "")
+    score_delta = form.get("score_delta")
     delta = _clamp_delta(score_delta, -100, 100)
     if delta == 0 or not (note or "").strip():
         return RedirectResponse(
             f"/teacher/discipline?grade={grade}&date={date}&error=invalid",
             status_code=status.HTTP_302_FOUND,
         )
-    db.execute(
-        "UPDATE discipline_records SET note = ?, score_delta = ? WHERE id = ?",
-        ((note or "").strip(), delta, record_id),
-    )
+    row = db.execute("SELECT photo_path FROM discipline_records WHERE id = ?", (record_id,)).fetchone()
+    new_photo = _save_discipline_photo(form.get("photo"))
+    if new_photo and row and row["photo_path"]:
+        _remove_discipline_photo(row["photo_path"])
+    if new_photo:
+        db.execute(
+            "UPDATE discipline_records SET note = ?, score_delta = ?, photo_path = ? WHERE id = ?",
+            ((note or "").strip(), delta, new_photo, record_id),
+        )
+    else:
+        db.execute(
+            "UPDATE discipline_records SET note = ?, score_delta = ? WHERE id = ?",
+            ((note or "").strip(), delta, record_id),
+        )
     db.commit()
     return RedirectResponse(
         f"/teacher/discipline?grade={grade}&date={date}&saved=1",
@@ -1831,8 +2117,11 @@ def teacher_discipline_delete(
     if not user or user["role"] != "teacher":
         raise HTTPException(status_code=403)
     c = db.cursor()
+    row = c.execute("SELECT photo_path FROM discipline_records WHERE id = ?", (record_id,)).fetchone()
     c.execute("DELETE FROM discipline_records WHERE id = ?", (record_id,))
     db.commit()
+    if row:
+        _remove_discipline_photo(row["photo_path"])
     grade = _resolve_grade(db, grade)
     selected_date = _normalize_date(date) or _today_str()
     return RedirectResponse(
@@ -1958,19 +2247,24 @@ def student_homework_page(
     )
     submission = c.fetchone()
     test_results = {}
+    sub_ctx = None
     if submission:
         try:
             test_results = json.loads(submission["test_results_json"] or "{}")
         except Exception:
             test_results = {}
+        sub_ctx = dict(submission)
+        sub_ctx["criteria_scores"] = _safe_json_loads(sub_ctx.get("criteria_scores_json"), None)
+    hw = dict(homework)
+    hw["ib_criteria"] = _normalize_homework_ib(homework["ib_criteria_json"] if "ib_criteria_json" in homework.keys() else None)
     return templates.TemplateResponse(
         request=request,
         name="student_homework.html",
         context={
             "user": user,
-            "homework": homework,
+            "homework": hw,
             "test_count": test_count,
-            "submission": submission,
+            "submission": sub_ctx,
             "test_results": test_results,
             "is_teacher": False,
         },
@@ -2063,6 +2357,11 @@ def get_quiz_image(filename: str):
 @app.get("/photo/{filename}")
 def get_student_photo(filename: str):
     return FileResponse(os.path.join(UPLOAD_PHOTOS, os.path.basename(filename)))
+
+
+@app.get("/discipline/photo/{filename}")
+def get_discipline_photo(filename: str):
+    return FileResponse(os.path.join(UPLOAD_DISCIPLINE, os.path.basename(filename)))
 
 @app.get("/quiz/take/{quiz_id}", response_class=HTMLResponse)
 def take_quiz_page(quiz_id: int, request: Request, user: dict = Depends(get_current_user), db: sqlite3.Connection = Depends(get_db)):
@@ -2350,7 +2649,8 @@ def teacher_terms_page(request: Request, user: dict = Depends(get_current_user),
     for term in _all_terms(db):
         item = dict(term)
         item["sessions"] = db.execute(
-            "SELECT COUNT(*) FROM lesson_sessions WHERE term_id = ?", (term["id"],)
+            "SELECT COUNT(*) FROM lesson_sessions WHERE term_id = ? AND date >= ? AND date <= ?",
+            (term["id"], term["start_date"], term["end_date"]),
         ).fetchone()[0]
         rows.append(item)
     return templates.TemplateResponse(
@@ -2403,6 +2703,16 @@ def teacher_term_edit(
            WHERE id = ?""",
         ((name or "").strip(), (school_year or "").strip() or _default_school_year()[0],
          start.isoformat(), end.isoformat(), week_count, term_id),
+    )
+    # Remove out-of-range sessions that have no grading data attached.
+    db.execute(
+        """DELETE FROM lesson_sessions
+           WHERE term_id = ?
+             AND (date < ? OR date > ?)
+             AND NOT EXISTS (SELECT 1 FROM attendance_marks am WHERE am.session_id = lesson_sessions.id)
+             AND NOT EXISTS (SELECT 1 FROM criteria_scores cs WHERE cs.session_id = lesson_sessions.id)
+             AND NOT EXISTS (SELECT 1 FROM lesson_conduct_records lc WHERE lc.session_id = lesson_sessions.id)""",
+        (term_id, start.isoformat(), end.isoformat()),
     )
     db.commit()
     return RedirectResponse("/teacher/setup/terms?updated=1", status_code=status.HTTP_302_FOUND)

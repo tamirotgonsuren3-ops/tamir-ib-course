@@ -6,6 +6,7 @@
       <a href="/student" class="text-sm text-[#714B67] hover:underline">← Самбар</a>
       <h1 class="text-2xl font-black text-slate-800 mt-2">{{ homework.title }}</h1>
       <p class="text-sm text-slate-500 mt-1">
+        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800 mr-1">Анги: {{ homework.grade if homework.grade else 'Бүх анги' }}</span>
         Дээд оноо {{ homework.max_score }}
         {% if homework.due_date %} · Хугацаа {{ homework.due_date.replace('T', ' ') }}{% endif %}
         · {% if homework.check_type == 'fixed' %}Тогтмол хариулт{% else %}{{ test_count }} тест{% endif %}
@@ -32,12 +33,33 @@
     <div class="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-sm">Код эсвэл хариулт хоосон байна. Дахин илгээнэ үү.</div>
   {% endif %}
 
-  <div class="bg-white p-5 rounded-2xl border shadow-sm space-y-3">
-    <h2 class="font-bold text-slate-800">Даалгавар</h2>
-    <p class="text-sm text-slate-600 whitespace-pre-line">{{ homework.description or 'Тайлбар оруулаагүй.' }}</p>
+  <div class="bg-white p-5 rounded-2xl border shadow-sm space-y-4">
+    <div>
+      <h2 class="font-bold text-slate-800">Даалгавар</h2>
+      <p class="text-sm text-slate-600 whitespace-pre-line mt-2">{{ homework.description or 'Тайлбар оруулаагүй.' }}</p>
+    </div>
     {% if homework.starter_code %}
-      <h3 class="font-semibold text-xs text-slate-500 mt-4">Эх код</h3>
-      <pre class="text-xs bg-slate-900 text-slate-100 rounded-xl p-3 overflow-x-auto whitespace-pre-wrap font-mono">{{ homework.starter_code }}</pre>
+      <div>
+        <h3 class="font-semibold text-xs text-slate-500 mb-2">Эх код</h3>
+        <div class="rounded-xl border border-slate-800 overflow-hidden bg-[#1e1e1e]">
+          <pre class="m-0"><code class="language-python">{{ homework.starter_code }}</code></pre>
+        </div>
+      </div>
+    {% endif %}
+    {% if homework.ib_criteria %}
+      <div>
+        <h3 class="font-semibold text-xs text-slate-500 mb-2">IB шалгуур (A–D)</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          {% for k in ['A','B','C','D'] %}
+            {% set c = homework.ib_criteria.get(k) if homework.ib_criteria else {} %}
+            <div class="border rounded-xl p-3 bg-slate-50">
+              <div class="font-bold text-indigo-800">Criterion {{ k }} — {{ c.get('name','') }}</div>
+              {% if c.get('task_focus') %}<div class="mt-1 text-slate-600"><span class="font-semibold">Даалгавар:</span> {{ c.get('task_focus') }}</div>{% endif %}
+              {% if c.get('descriptor') %}<div class="mt-1 text-slate-600">{{ c.get('descriptor') }}</div>{% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      </div>
     {% endif %}
     {% if homework.check_type != 'fixed' and test_count == 0 %}
       <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">Энэ даалгаварт автомат тест байхгүй тул илгээлтийг багш гараар үнэлнэ.</p>

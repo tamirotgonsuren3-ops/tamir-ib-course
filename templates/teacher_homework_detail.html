@@ -24,33 +24,60 @@
     <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm">Өөрчлөлт амжилттай хадгалагдлаа.</div>
   {% endif %}
 
+  {% if homework.source_url %}
+    <div class="text-sm"><span class="font-semibold text-slate-600">Эх сурвалж (URL):</span> <a href="{{ homework.source_url }}" target="_blank" class="text-teal-700 hover:underline break-all">{{ homework.source_url }}</a></div>
+  {% endif %}
+
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
     <div class="bg-white p-5 rounded-2xl border shadow-sm">
       <h2 class="font-bold text-slate-800 mb-2">Тайлбар</h2>
       <p class="text-sm text-slate-600 whitespace-pre-line">{{ homework.description or 'Тайлбар оруулаагүй.' }}</p>
       {% if homework.starter_code %}
         <h3 class="font-semibold text-xs text-slate-500 mt-4 mb-2">Эх код</h3>
-        <pre class="text-xs bg-slate-900 text-slate-100 rounded-xl p-3 overflow-x-auto whitespace-pre-wrap font-mono">{{ homework.starter_code }}</pre>
+        <div class="rounded-xl border border-slate-800 overflow-hidden bg-[#1e1e1e]">
+          <pre class="m-0"><code class="language-python">{{ homework.starter_code }}</code></pre>
+        </div>
       {% endif %}
     </div>
 
-    <div class="bg-white p-5 rounded-2xl border shadow-sm">
+    <div class="bg-white p-5 rounded-2xl border shadow-sm space-y-4">
       {% if homework.check_type == 'fixed' %}
-        <h2 class="font-bold text-slate-800 mb-2">Тогтмол хариулт</h2>
-        <p class="text-sm text-slate-600">Хүлээгдэж буй хариулт:</p>
-        <pre class="mt-2 text-sm bg-slate-50 border rounded-xl p-3 font-mono">{{ homework.fixed_answer or '-' }}</pre>
-        <p class="text-xs text-slate-500 mt-2">Сурагчийн хариулт энэ утгатай тэнцэж байвал бүтэн оноо өгнө.</p>
+        <div>
+          <h2 class="font-bold text-slate-800 mb-2">Тогтмол хариулт</h2>
+          <p class="text-sm text-slate-600">Хүлээгдэж буй хариулт:</p>
+          <pre class="mt-2 text-sm bg-slate-50 border rounded-xl p-3 font-mono">{{ homework.fixed_answer or '-' }}</pre>
+          <p class="text-xs text-slate-500 mt-2">Сурагчийн хариулт энэ утгатай тэнцэж байвал бүтэн оноо өгнө.</p>
+        </div>
       {% else %}
-        <h2 class="font-bold text-slate-800 mb-2">Нэгж тестүүд ({{ tests|length }})</h2>
-        {% for t in tests %}
-          <details class="border rounded-xl p-3 mb-2 bg-slate-50">
-            <summary class="text-sm font-semibold cursor-pointer">{{ t.name }}</summary>
-            <pre class="mt-2 text-xs whitespace-pre-wrap font-mono text-slate-700">{{ t.test_code }}</pre>
-          </details>
-        {% else %}
-          <p class="text-sm text-slate-400">Тест оруулаагүй. Илгээлтүүд багшийн гараар үнэлэгдэнэ.</p>
-        {% endfor %}
+        <div>
+          <h2 class="font-bold text-slate-800 mb-2">Нэгж тестүүд ({{ tests|length }})</h2>
+          {% for t in tests %}
+            <details class="border rounded-xl p-3 mb-2 bg-slate-50">
+              <summary class="text-sm font-semibold cursor-pointer">{{ t.name }}</summary>
+              <div class="mt-2 rounded-lg overflow-hidden border border-slate-800 bg-[#1e1e1e]">
+                <pre class="m-0"><code class="language-python">{{ t.test_code }}</code></pre>
+              </div>
+            </details>
+          {% else %}
+            <p class="text-sm text-slate-400">Тест оруулаагүй. Илгээлтүүд багшийн гараар үнэлэгдэнэ.</p>
+          {% endfor %}
+        </div>
       {% endif %}
+
+      <div>
+        <h2 class="font-bold text-slate-800 mb-2">IB шалгуур (A–D)</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          {% for k in ['A','B','C','D'] %}
+            {% set c = homework.ib_criteria.get(k) if homework.ib_criteria else {} %}
+            <div class="border rounded-xl p-3 bg-indigo-50/40">
+              <div class="font-bold text-indigo-800">Criterion {{ k }}</div>
+              <div class="font-semibold text-slate-700">{{ c.get('name','') }}</div>
+              {% if c.get('task_focus') %}<div class="mt-1 text-slate-600"><span class="font-semibold">Даалгавар:</span> {{ c.get('task_focus') }}</div>{% endif %}
+              {% if c.get('descriptor') %}<div class="mt-1 text-slate-600">{{ c.get('descriptor') }}</div>{% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      </div>
     </div>
   </div>
 

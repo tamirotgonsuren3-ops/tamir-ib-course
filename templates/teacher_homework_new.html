@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="max-w-4xl mx-auto space-y-6">
+<div class="max-w-5xl mx-auto space-y-6">
   <div class="flex justify-between items-center">
     <div>
       <h1 class="text-2xl font-black text-slate-800">Шинэ гэрийн даалгавар</h1>
-      <p class="text-sm text-slate-500 mt-1">Тест бүр Python <code>assert</code> мөр байна. Жишээ: <code>assert add(2, 3) == 5</code>.</p>
+      <p class="text-sm text-slate-500 mt-1">Гараар үүсгэх эсвэл AI-аар сэдэв/линкээс тест бүхий, IB A–D шалгууртай даалгавар бэлдэх боломжтой.</p>
     </div>
     <a href="/teacher/homework" class="text-sm text-[#714B67] hover:underline">← Бүх даалгавар</a>
   </div>
@@ -15,23 +15,71 @@
     <div class="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-sm">Тогтмол хариулт сонгосон бол хүлээгдэж буй хариултаа оруулна уу.</div>
   {% endif %}
 
-  <form action="/teacher/homework/new" method="POST" class="bg-white p-6 rounded-2xl shadow-sm border space-y-5">
+  <div class="bg-white p-6 rounded-2xl shadow-sm border space-y-4">
+    <h2 class="text-lg font-bold text-teal-700">🤖 AI-аар үүсгэх (тест + IB A–D)</h2>
+    <p class="text-xs text-slate-500">Сэдэв өгнө үү. Tutorialspoint гэх мэт холбоос оруулбал агуулгыг нь татаж ашиглана. AI өмнөх үүсгэлтийн санах ойг (<code>ai_memory/homework_memory.jsonl</code>) ашиглан давхардал багасгана.</p>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="md:col-span-2">
+        <label class="block text-sm font-semibold mb-1">Сэдэв / шаардлага</label>
+        <textarea id="ai_topic" rows="3" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Жишээ: Python list comprehension, for loop ашиглан өгөгдөл шүүх даалгавар. Энгийнээс дунд түвшин."></textarea>
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-sm font-semibold mb-1">Эх сурвалжийн линк (заавал биш, ж: Tutorialspoint)</label>
+        <div class="flex gap-2">
+          <input id="ai_url" type="url" class="flex-1 px-3 py-2 border rounded-xl text-sm" placeholder="https://www.tutorialspoint.com/python/python_lists.htm">
+          <button type="button" id="btnExtract" class="px-4 py-2 rounded-xl border bg-slate-50 hover:bg-slate-100 text-sm font-semibold whitespace-nowrap">Агуулга татах</button>
+        </div>
+        <p id="extractStatus" class="text-xs text-slate-500 mt-1"></p>
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-sm font-semibold mb-1">Татсан/ашиглах агуулга (засаж болно)</label>
+        <textarea id="ai_source_content" rows="6" class="w-full px-3 py-2 border rounded-xl text-sm font-mono" placeholder="Линкээс татсан агуулга энд гарна..."></textarea>
+      </div>
+      <div>
+        <label class="block text-sm font-semibold mb-1">AI provider</label>
+        <select id="ai_provider" class="w-full px-3 py-2 border rounded-xl text-sm bg-white">
+          <option value="">Автоматаар (API түлхүүрээс)</option>
+          <option value="gemini">Gemini</option>
+          <option value="deepseek">DeepSeek</option>
+          <option value="ollama">Ollama (local)</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-sm font-semibold mb-1">Model (заавал биш)</label>
+        <input id="ai_model" type="text" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="ж: gemini-2.5-flash / deepseek-chat">
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <button type="button" id="btnGenerate" class="px-5 py-2 bg-teal-600 text-white rounded-xl text-sm font-semibold hover:bg-teal-700">AI-аар үүсгэх</button>
+      <span id="genStatus" class="text-sm text-slate-600"></span>
+    </div>
+  </div>
+
+  <form id="hwForm" action="/teacher/homework/new" method="POST" class="bg-white p-6 rounded-2xl shadow-sm border space-y-5">
+    <input type="hidden" name="ib_criteria_json" id="ib_criteria_json" value='{{ default_ib_criteria_json|safe }}'>
+    <input type="hidden" name="source_excerpt" id="source_excerpt" value="">
+    <input type="hidden" name="ai_meta_json" id="ai_meta_json" value="">
+
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div class="md:col-span-2">
         <label class="block text-sm font-semibold mb-1">Гарчиг</label>
-        <input type="text" name="title" required class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Жишээ: Функц ба өгөгдлийн бүтэц">
+        <input type="text" name="title" id="title" required class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Жишээ: Функц ба өгөгдлийн бүтэц">
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-sm font-semibold mb-1">Эх сурвалж URL</label>
+        <input type="text" name="source_url" id="source_url" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="https://...">
       </div>
       <div>
         <label class="block text-sm font-semibold mb-1">Дээд оноо</label>
-        <input type="number" name="max_score" min="1" max="100" value="10" class="w-full px-3 py-2 border rounded-xl text-sm">
+        <input type="number" name="max_score" id="max_score" min="1" max="100" value="10" class="w-full px-3 py-2 border rounded-xl text-sm">
       </div>
       <div>
         <label class="block text-sm font-semibold mb-1">Хугацаа (заавал биш)</label>
-        <input type="datetime-local" name="due_date" class="w-full px-3 py-2 border rounded-xl text-sm">
+        <input type="datetime-local" name="due_date" id="due_date" class="w-full px-3 py-2 border rounded-xl text-sm">
       </div>
       <div>
         <label class="block text-sm font-semibold mb-1">Анги (заавал биш)</label>
-        <select name="grade" class="w-full px-3 py-2 border rounded-xl text-sm bg-white">
+        <select name="grade" id="grade" class="w-full px-3 py-2 border rounded-xl text-sm bg-white">
           <option value="">Бүх анги</option>
           {% for g in grade_options %}
             <option value="{{ g }}">{{ g }}</option>
@@ -61,20 +109,35 @@
 
     <div>
       <label class="block text-sm font-semibold mb-1">Даалгаврын тайлбар</label>
-      <textarea name="description" rows="5" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Сурагчид юу хийх ёстойгоо бичнэ үү..."></textarea>
+      <textarea name="description" id="description" rows="6" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Сурагчид юу хийх ёстойгоо бичнэ үү..."></textarea>
     </div>
 
     <div>
       <label class="block text-sm font-semibold mb-1">Эх код (заавал биш)</label>
-      <textarea name="starter_code" rows="8" class="w-full px-3 py-2 border rounded-xl text-sm font-mono" placeholder="def solve():\n    pass"></textarea>
+      <textarea name="starter_code" id="starter_code" rows="10" class="w-full px-3 py-2 border rounded-xl text-sm font-mono code-editor-like" placeholder="def solve():&#10;    pass"></textarea>
+      <p class="text-xs text-slate-500 mt-1">Код VS Code маягийн хар суурьтайгаар харагдана.</p>
+    </div>
+
+    <div class="border rounded-2xl p-4 bg-slate-50 space-y-3">
+      <h3 class="font-bold text-slate-800">IB шалгуур (A–D)</h3>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {% for k in ['A','B','C','D'] %}
+        <div class="bg-white border rounded-xl p-3 space-y-2">
+          <div class="font-semibold text-indigo-800">Criterion {{ k }}</div>
+          <input type="text" class="ib-name w-full px-2 py-1 border rounded text-sm" data-k="{{ k }}" placeholder="Нэр" value="{{ default_ib_criteria[k].name }}">
+          <input type="text" class="ib-focus w-full px-2 py-1 border rounded text-sm" data-k="{{ k }}" placeholder="Даалгаврын чиглэл (task focus)">
+          <textarea class="ib-desc w-full px-2 py-1 border rounded text-sm" data-k="{{ k }}" rows="3" placeholder="Тодорхойлолт/descriptor"></textarea>
+        </div>
+        {% endfor %}
+      </div>
     </div>
 
     <div id="testsSection" class="space-y-3">
       <div class="flex justify-between items-center">
-        <label class="block text-sm font-semibold">Нэгж тестүүд</label>
+        <label class="block text-sm font-semibold">Нэгж тестүүд (автоматаар шалгана)</label>
         <button type="button" id="addTest" class="text-xs px-3 py-1.5 rounded-lg border bg-slate-50 hover:bg-slate-100">+ Тест нэмэх</button>
       </div>
-      <p class="text-xs text-slate-500">Тест бүр сурагчийн код дээр ажиллана. Алдаа шидэхгүй бол тест давсан гэж үзнэ.</p>
+      <p class="text-xs text-slate-500">Тест бүр Python <code>assert</code> мөр байна. Жишээ: <code>assert add(2, 3) == 5</code>. Алдаа шидэхгүй бол тест давсан.</p>
       <div id="testRows" class="space-y-3"></div>
     </div>
 
@@ -91,7 +154,7 @@
       <input type="text" name="test_name" placeholder="Тестийн нэр (заавал биш)" class="flex-1 px-3 py-2 border rounded-lg text-sm">
       <button type="button" class="remove-test text-xs px-2 py-1 rounded-lg border bg-white text-rose-600 hover:bg-rose-50">Устгах</button>
     </div>
-    <textarea name="test_code" rows="3" class="w-full px-3 py-2 border rounded-lg text-sm font-mono" placeholder="assert add(2, 3) == 5"></textarea>
+    <textarea name="test_code" rows="3" class="w-full px-3 py-2 border rounded-lg text-sm font-mono code-editor-like" placeholder="assert add(2, 3) == 5"></textarea>
   </div>
 </template>
 
@@ -110,12 +173,41 @@
     fixedAnswerBox.classList.toggle('hidden', !fixed);
     fixedAnswer.required = fixed;
   }
-
-  function addRow() {
+  function addRow(name, code) {
     var node = template.content.cloneNode(true);
+    var row = node.querySelector('.test-row');
+    if (name) row.querySelector('input[name="test_name"]').value = name;
+    if (code) row.querySelector('textarea[name="test_code"]').value = code;
     rows.appendChild(node);
   }
-  document.getElementById('addTest').addEventListener('click', addRow);
+  function clearRows() { rows.innerHTML = ''; }
+  function syncIbJson() {
+    var obj = {};
+    ['A','B','C','D'].forEach(function(k){
+      obj[k] = {
+        name: (document.querySelector('.ib-name[data-k="'+k+'"]')||{}).value || '',
+        task_focus: (document.querySelector('.ib-focus[data-k="'+k+'"]')||{}).value || '',
+        descriptor: (document.querySelector('.ib-desc[data-k="'+k+'"]')||{}).value || ''
+      };
+    });
+    document.getElementById('ib_criteria_json').value = JSON.stringify(obj);
+  }
+  function fillIb(ib) {
+    if (!ib) return;
+    ['A','B','C','D'].forEach(function(k){
+      var v = ib[k] || ib[k.toLowerCase()] || {};
+      if (typeof v === 'string') v = {descriptor: v};
+      var n = document.querySelector('.ib-name[data-k="'+k+'"]');
+      var f = document.querySelector('.ib-focus[data-k="'+k+'"]');
+      var d = document.querySelector('.ib-desc[data-k="'+k+'"]');
+      if (n && v.name) n.value = v.name;
+      if (f) f.value = v.task_focus || v.focus || '';
+      if (d) d.value = v.descriptor || v.description || '';
+    });
+    syncIbJson();
+  }
+
+  document.getElementById('addTest').addEventListener('click', function(){ addRow(); });
   rows.addEventListener('click', function(event) {
     if (event.target.classList.contains('remove-test')) {
       var row = event.target.closest('.test-row');
@@ -123,9 +215,75 @@
     }
   });
   checkType.addEventListener('change', applyType);
+  document.getElementById('hwForm').addEventListener('submit', function(){
+    syncIbJson();
+    var sc = document.getElementById('ai_source_content').value || '';
+    document.getElementById('source_excerpt').value = sc.slice(0, 4000);
+  });
+
+  async function extractSource() {
+    var url = document.getElementById('ai_url').value.trim();
+    var status = document.getElementById('extractStatus');
+    if (!url) { status.textContent = 'URL оруулна уу.'; status.className = 'text-xs text-rose-600 mt-1'; return; }
+    status.textContent = 'Агуулга татаж байна...'; status.className = 'text-xs text-slate-600 mt-1';
+    var fd = new FormData(); fd.append('url', url);
+    try {
+      var res = await fetch('/teacher/homework/extract-source', {method:'POST', body: fd});
+      var data = await res.json();
+      if (!data.ok) { status.textContent = data.error || 'Алдаа гарлаа.'; status.className = 'text-xs text-rose-600 mt-1'; return; }
+      document.getElementById('ai_source_content').value = data.text || '';
+      status.textContent = 'Агуулга татлаа: ' + (data.title || url);
+      status.className = 'text-xs text-emerald-700 mt-1';
+    } catch(e) {
+      status.textContent = 'Алдаа: ' + e;
+      status.className = 'text-xs text-rose-600 mt-1';
+    }
+  }
+
+  async function generateHomework() {
+    var topic = document.getElementById('ai_topic').value.trim();
+    var status = document.getElementById('genStatus');
+    if (!topic) { status.textContent = 'Сэдэв/шаардлага оруулна уу.'; status.className='text-sm text-rose-600'; return; }
+    status.textContent = 'AI үүсгэж байна... (түр хүлээнэ үү)'; status.className='text-sm text-slate-700';
+    var fd = new FormData();
+    fd.append('topic', topic);
+    fd.append('source_url', document.getElementById('ai_url').value.trim());
+    fd.append('source_content', document.getElementById('ai_source_content').value || '');
+    fd.append('grade', document.getElementById('grade').value || '');
+    fd.append('provider', document.getElementById('ai_provider').value || '');
+    fd.append('model', document.getElementById('ai_model').value || '');
+    try {
+      var res = await fetch('/teacher/homework/ai-generate', {method:'POST', body: fd});
+      var data = await res.json();
+      if (!res.ok) { status.textContent = (data.detail || 'AI үүсгэж чадсангүй.'); status.className='text-sm text-rose-600'; return; }
+      if (data.title) document.getElementById('title').value = data.title;
+      if (data.description) document.getElementById('description').value = data.description;
+      if (data.starter_code !== undefined) document.getElementById('starter_code').value = data.starter_code || '';
+      if (data.max_score) document.getElementById('max_score').value = data.max_score;
+      if (data.source_url) document.getElementById('source_url').value = data.source_url;
+      if (data.source_excerpt) document.getElementById('source_excerpt').value = data.source_excerpt;
+      if (data.ai_meta) document.getElementById('ai_meta_json').value = JSON.stringify(data.ai_meta);
+      if (Array.isArray(data.tests)) {
+        clearRows();
+        data.tests.forEach(function(t){ addRow(t.name || '', t.test_code || t.code || ''); });
+        if (!data.tests.length) { addRow(); addRow(); }
+        checkType.value = 'tests'; applyType();
+      }
+      fillIb(data.ib_criteria);
+      status.textContent = 'Амжилттай үүслээ. Доорх талбаруудыг шалгаж, шаардлагатай бол засна уу.';
+      status.className='text-sm text-emerald-700';
+    } catch(e) {
+      status.textContent = 'Алдаа: ' + e;
+      status.className='text-sm text-rose-600';
+    }
+  }
+
+  document.getElementById('btnExtract').addEventListener('click', extractSource);
+  document.getElementById('btnGenerate').addEventListener('click', generateHomework);
   addRow();
   addRow();
   applyType();
+  syncIbJson();
 })();
 </script>
 {% endblock %}

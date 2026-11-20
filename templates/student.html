@@ -84,6 +84,7 @@
       {% for h in homeworks %}
         <div class="bg-white p-5 rounded-2xl shadow-sm border flex justify-between items-center gap-3">
           <div>
+            <div class="mb-1"><span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-100 text-indigo-800">Анги: {{ h.grade if h.grade else 'Бүх анги' }}</span></div>
             <h3 class="font-bold text-slate-800">{{ h.title }}</h3>
             <span class="text-xs text-slate-500">
               Дээд оноо {{ h.max_score }}{% if h.due_date %} · Хугацаа {{ h.due_date.replace('T', ' ') }}{% endif %}
