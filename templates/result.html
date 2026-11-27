@@ -18,6 +18,9 @@
         </div>
       {% endif %}
       <p class="text-xs text-slate-200 max-w-lg leading-relaxed">{{ eval.overall_summary }}</p>
+      {% if eval.source == 'google_forms' %}
+        <p class="text-xs text-sky-100">Эх сурвалж: Google Form{% if eval.matched_email %} · {{ eval.matched_email }}{% endif %}</p>
+      {% endif %}
     </div>
   </div>
 

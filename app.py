@@ -231,6 +231,7 @@ def init_db():
     _ensure_columns(c, "quizzes", {
         "is_active": "is_active INTEGER DEFAULT 1",
         "time_limit_minutes": "time_limit_minutes INTEGER",
+        "google_form_url": "google_form_url TEXT",
     })
     c.execute("UPDATE quizzes SET is_active = 1 WHERE is_active IS NULL")
     c.execute('''CREATE TABLE IF NOT EXISTS quiz_attempts (
@@ -249,6 +250,16 @@ def init_db():
         responses_json TEXT,
         evaluation_json TEXT,
         total_score INTEGER
+    )''')
+    c.execute('''CREATE TABLE IF NOT EXISTS quiz_google_form_results (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quiz_id INTEGER NOT NULL,
+        student_id INTEGER NOT NULL,
+        student_email TEXT,
+        score INTEGER,
+        max_score INTEGER,
+        source_row_json TEXT,
+        imported_at INTEGER
     )''')
     # Гэрийн даалгавар
     c.execute('''CREATE TABLE IF NOT EXISTS homework (
@@ -1547,6 +1558,267 @@ def create_topic_quiz(
     )
     db.commit()
     return RedirectResponse("/teacher/topic-quizzes?created=1", status_code=status.HTTP_302_FOUND)
+
+
+def _import_quiz_google_form_rows(db: sqlite3.Connection, quiz, rows: list[dict]) -> tuple[int, list[str], int]:
+    headers = [header for header in (rows[0].keys() if rows else []) if header]
+    email_col = _form_column(headers, ("email", "e-mail", "имэйл", "mail"))
+    code_col = _form_column(headers, ("student code", "student_code", "student id", "student_id", "сурагчийн код", "код"))
+    username_col = _form_column(headers, ("username", "нэвтрэх нэр"))
+    name_col = _form_column(headers, ("student name", "full name", "нэр", "name"))
+    score_col = _form_column(headers, ("score", "он", "дүн", "point", "result"))
+    timestamp_col = _form_column(headers, ("timestamp", "огноо", "цаг", "date", "time"))
+    identity_cols = {email_col, code_col, username_col, name_col, score_col, timestamp_col}
+    answer_columns = [header for header in headers if header not in identity_cols]
+
+    students = db.execute(
+        "SELECT id, email, student_code, username, name, surname FROM users WHERE role = 'student'"
+    ).fetchall()
+    by_email = {}
+    by_code = {}
+    by_username = {}
+    by_full_name = {}
+    for student in students:
+        if student["email"]:
+            by_email.setdefault(_form_key(student["email"]), student["id"])
+        if student["student_code"]:
+            by_code.setdefault(_form_key(student["student_code"]), student["id"])
+        if student["username"]:
+            by_username.setdefault(_form_key(student["username"]), student["id"])
+        full_name = _form_key(f"{student['surname'] or ''} {student['name'] or ''}")
+        if full_name.strip():
+            by_full_name.setdefault(full_name, []).append(student["id"])
+
+    max_score = 8
+    imported = 0
+    unmatched = []
+    no_score = 0
+    now = int(time.time())
+
+    for row in rows:
+        student_id = None
+        matched_email = str(row.get(email_col) or "").strip() if email_col else ""
+        email = _form_key(matched_email)
+        code = _form_key(row.get(code_col)) if code_col else ""
+        username = _form_key(row.get(username_col)) if username_col else ""
+        name = _form_key(row.get(name_col)) if name_col else ""
+        for lookup, key in ((by_email, email), (by_code, code), (by_username, username)):
+            if key and key in lookup:
+                student_id = lookup[key]
+                break
+        if not student_id and name and name in by_full_name and len(by_full_name[name]) == 1:
+            student_id = by_full_name[name][0]
+        if not student_id:
+            unmatched.append(str(row.get(name_col) or row.get(email_col) or "?").strip() or "?")
+            continue
+
+        score = _form_score(row.get(score_col), max_score) if score_col else None
+        if score is None:
+            score = _form_answers_score(row, answer_columns, max_score)
+        if score is None:
+            no_score += 1
+            continue
+
+        responses = [
+            {
+                "id": index,
+                "target_criteria": "Google Form",
+                "question_text": header,
+                "question_type": "Google Forms",
+                "student_answer": str(row.get(header) or "").strip(),
+                "selected_option_text": str(row.get(header) or "").strip(),
+            }
+            for index, header in enumerate(
+                [header for header in answer_columns if str(row.get(header) or "").strip()],
+                start=1,
+            )
+        ]
+        evaluation = {
+            "criteria_scores": [],
+            "total_score": score,
+            "overall_summary": f"Google Form-оос импортолсон: {score} / 8 оноо.",
+            "source": "google_forms",
+            "matched_email": matched_email,
+        }
+        submitted_at = _form_timestamp(row.get(timestamp_col)) if timestamp_col else now
+
+        existing = db.execute(
+            "SELECT id FROM submissions WHERE quiz_id = ? AND student_id = ? ORDER BY id LIMIT 1",
+            (quiz["id"], student_id),
+        ).fetchone()
+        if existing:
+            db.execute(
+                """UPDATE submissions
+                   SET responses_json = ?, evaluation_json = ?, total_score = ?
+                   WHERE id = ?""",
+                (json.dumps(responses, ensure_ascii=False), json.dumps(evaluation, ensure_ascii=False),
+                 score, existing["id"]),
+            )
+        else:
+            db.execute(
+                """INSERT INTO submissions (quiz_id, student_id, responses_json, evaluation_json, total_score)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (quiz["id"], student_id, json.dumps(responses, ensure_ascii=False),
+                 json.dumps(evaluation, ensure_ascii=False), score),
+            )
+
+        attempt = db.execute(
+            "SELECT id FROM quiz_attempts WHERE quiz_id = ? AND student_id = ?",
+            (quiz["id"], student_id),
+        ).fetchone()
+        if attempt:
+            db.execute("UPDATE quiz_attempts SET submitted_at = ? WHERE id = ?", (submitted_at, attempt["id"]))
+        else:
+            db.execute(
+                "INSERT INTO quiz_attempts (quiz_id, student_id, started_at, submitted_at) VALUES (?, ?, ?, ?)",
+                (quiz["id"], student_id, submitted_at, submitted_at),
+            )
+
+        db.execute(
+            "DELETE FROM quiz_google_form_results WHERE quiz_id = ? AND student_id = ?",
+            (quiz["id"], student_id),
+        )
+        db.execute(
+            """INSERT INTO quiz_google_form_results
+               (quiz_id, student_id, student_email, score, max_score, source_row_json, imported_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (quiz["id"], student_id, matched_email, score, max_score,
+             json.dumps(row, ensure_ascii=False), now),
+        )
+        imported += 1
+    return imported, unmatched, no_score
+
+
+@app.get("/teacher/quiz/google-form", response_class=HTMLResponse)
+def teacher_quiz_google_form_page(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    if not user or user["role"] != "teacher":
+        return RedirectResponse("/login")
+    c = db.cursor()
+    c.execute("SELECT id, title FROM lessons ORDER BY title")
+    lessons = [dict(row) for row in c.fetchall()]
+    c.execute(
+        """SELECT q.*, l.title AS lesson_title
+           FROM quizzes q
+           LEFT JOIN lessons l ON l.id = q.lesson_id
+           WHERE q.created_by = ? AND COALESCE(q.google_form_url, '') <> ''
+           ORDER BY q.id DESC""",
+        (user["id"],),
+    )
+    quizzes = []
+    for row in c.fetchall():
+        item = dict(row)
+        c.execute(
+            """SELECT s.id, s.total_score, u.name, u.surname
+               FROM submissions s
+               LEFT JOIN users u ON u.id = s.student_id
+               WHERE s.quiz_id = ?
+               ORDER BY u.surname, u.name""",
+            (item["id"],),
+        )
+        item["results"] = [dict(result) for result in c.fetchall()]
+        quizzes.append(item)
+    return templates.TemplateResponse(
+        request=request,
+        name="teacher_quiz_google_form.html",
+        context={
+            "user": user,
+            "lessons": lessons,
+            "quizzes": quizzes,
+            "created": request.query_params.get("created"),
+            "imported": request.query_params.get("imported"),
+            "unmatched": request.query_params.get("unmatched"),
+            "noscore": request.query_params.get("noscore"),
+            "gf_error": request.query_params.get("error"),
+        },
+    )
+
+
+@app.post("/teacher/quiz/google-form/create")
+async def teacher_quiz_google_form_create(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    form = await request.form()
+    title = str(form.get("title") or "").strip()
+    form_url = _clean_google_form_url(form.get("google_form_url"))
+    if not title or not form_url:
+        return RedirectResponse("/teacher/quiz/google-form?error=missing_fields", status_code=status.HTTP_302_FOUND)
+    try:
+        lesson_id = int(str(form.get("lesson_id") or "").strip())
+    except ValueError:
+        return RedirectResponse("/teacher/quiz/google-form?error=missing_fields", status_code=status.HTTP_302_FOUND)
+    c = db.cursor()
+    c.execute("SELECT id FROM lessons WHERE id = ?", (lesson_id,))
+    if not c.fetchone():
+        return RedirectResponse("/teacher/quiz/google-form?error=missing_fields", status_code=status.HTTP_302_FOUND)
+
+    tl = None
+    raw_limit = str(form.get("time_limit_minutes") or "").strip()
+    if raw_limit:
+        try:
+            tl = int(raw_limit)
+            if tl < 1 or tl > 600:
+                tl = None
+        except ValueError:
+            tl = None
+
+    questions_json = json.dumps({"quiz_title": title, "questions": [], "google_form": True})
+    c.execute(
+        """INSERT INTO quizzes
+           (lesson_id, title, questions_json, image_path, created_by, is_active, time_limit_minutes, google_form_url)
+           VALUES (?, ?, ?, NULL, ?, 1, ?, ?)""",
+        (lesson_id, title, questions_json, user["id"], tl, form_url),
+    )
+    db.commit()
+    return RedirectResponse("/teacher/quiz/google-form?created=1", status_code=status.HTTP_302_FOUND)
+
+
+@app.post("/teacher/quiz/google-form/{quiz_id}/import")
+async def teacher_quiz_google_form_import(
+    quiz_id: int,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    c = db.cursor()
+    c.execute("SELECT * FROM quizzes WHERE id = ?", (quiz_id,))
+    quiz = c.fetchone()
+    if not quiz or quiz["created_by"] != user["id"] or not quiz["google_form_url"]:
+        raise HTTPException(status_code=404)
+
+    form = await request.form()
+    raw = b""
+    csv_file = form.get("csv_file")
+    if csv_file and getattr(csv_file, "filename", None):
+        raw = await csv_file.read()
+    text = _decode_uploaded_csv(raw) if raw else str(form.get("csv_text") or "")
+    if not text.strip():
+        return RedirectResponse("/teacher/quiz/google-form?error=no_data", status_code=status.HTTP_302_FOUND)
+    try:
+        rows = [
+            {key: value for key, value in row.items() if key}
+            for row in csv.DictReader(io.StringIO(text))
+        ]
+    except Exception:
+        return RedirectResponse("/teacher/quiz/google-form?error=bad_csv", status_code=status.HTTP_302_FOUND)
+    if not rows:
+        return RedirectResponse("/teacher/quiz/google-form?error=no_rows", status_code=status.HTTP_302_FOUND)
+
+    imported, unmatched, no_score = _import_quiz_google_form_rows(db, quiz, rows)
+    db.commit()
+    return RedirectResponse(
+        f"/teacher/quiz/google-form?imported={imported}&unmatched={len(unmatched)}&noscore={no_score}",
+        status_code=status.HTTP_302_FOUND,
+    )
 
 
 @app.post("/teacher/quiz/{quiz_id}/toggle")
@@ -2956,6 +3228,23 @@ def take_quiz_page(quiz_id: int, request: Request, user: dict = Depends(get_curr
     existing_sub = c.fetchone()
     if existing_sub:
         return RedirectResponse(f"/quiz/result/{existing_sub['id']}", status_code=status.HTTP_302_FOUND)
+
+    if quiz["google_form_url"]:
+        try:
+            quiz_data = json.loads(quiz["questions_json"] or "{}")
+        except Exception:
+            quiz_data = {"questions": []}
+        return templates.TemplateResponse(
+            request=request,
+            name="take_quiz.html",
+            context={
+                "user": user,
+                "quiz": quiz,
+                "quiz_data": quiz_data,
+                "time_limit_minutes": None,
+                "time_remaining": None,
+            },
+        )
 
     time_limit = quiz["time_limit_minutes"] if "time_limit_minutes" in quiz.keys() else None
     time_remaining = None

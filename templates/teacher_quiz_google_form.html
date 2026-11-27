@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-6">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <a href="/teacher" class="text-sm text-slate-500 hover:underline">← Багшийн хуудас</a>
+      <h1 class="text-2xl font-black text-[#714B67] mt-1">Google Form шалгалт</h1>
+      <p class="text-sm text-slate-500">Google Form-оор шалгалт өгүүлж, Forms-ийн дүнг сурагчдын email-ээр тааруулан системд бүртгэнэ.</p>
+    </div>
+  </div>
+
+  {% if created %}
+    <div class="p-4 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm font-semibold">✓ Google Form шалгалт үүслээ. Сурагчид «Шалгалтууд» хэсгээс нээж өгөх боломжтой.</div>
+  {% elif imported is not none %}
+    <div class="p-4 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm font-semibold">
+      ✓ Google Form-оос {{ imported }} сурагчийн дүн бүртгэгдлээ.
+      {% if unmatched and unmatched|int > 0 %}{{ unmatched }} мөр таарагдсангүй.{% endif %}
+      {% if noscore and noscore|int > 0 %}{{ noscore }} мөрөнд оноо олдсонгүй.{% endif %}
+    </div>
+  {% elif gf_error %}
+    <div class="p-4 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-sm font-semibold">
+      {% if gf_error == 'no_data' %}CSV файл эсвэл текст оруулна уу.{% elif gf_error == 'no_rows' %}CSV-д өгөгдлийн мөр олдсонгүй.{% elif gf_error == 'bad_csv' %}CSV уншиж чадсангүй.{% else %}Гарчиг, хичээл, Google Form холбоос заавал оруулна уу.{% endif %}
+    </div>
+  {% endif %}
+
+  <div class="bg-white p-6 rounded-2xl border shadow-sm">
+    <h2 class="font-bold text-slate-800 mb-4">Шинэ Google Form шалгалт үүсгэх</h2>
+    <form action="/teacher/quiz/google-form/create" method="POST" class="grid md:grid-cols-2 gap-4">
+      <div class="md:col-span-2">
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Шалгалтын гарчиг</label>
+        <input type="text" name="title" required placeholder="Жишээ: Excel томьёо — Google Form шалгалт" class="w-full px-3 py-2 border rounded-xl text-sm">
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Холбогдох хичээл</label>
+        <select name="lesson_id" required class="w-full px-3 py-2 border rounded-xl text-sm bg-white">
+          <option value="">-- Хичээл сонгох --</option>
+          {% for l in lessons %}<option value="{{ l.id }}">{{ l.title }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Хугацаа (минут, хоосон = хязгааргүй)</label>
+        <input type="number" name="time_limit_minutes" min="1" max="600" placeholder="жишээ: 30" class="w-full px-3 py-2 border rounded-xl text-sm">
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Google Form холбоос</label>
+        <input type="url" name="google_form_url" required placeholder="https://docs.google.com/forms/d/.../viewform" class="w-full px-3 py-2 border rounded-xl text-sm">
+        <p class="text-xs text-slate-500 mt-1">Form дотор «Collect email addresses» асаалттай байх ёстой. Ингэснээр дүнг email-ээр автоматаар тааруулна.</p>
+      </div>
+      <div class="md:col-span-2">
+        <button type="submit" class="px-5 py-2 bg-sky-700 text-white text-sm font-bold rounded-xl hover:bg-sky-800">Шалгалт үүсгэх</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="space-y-5">
+    <h2 class="font-bold text-slate-800">Үүсгэсэн Google Form шалгалтууд ({{ quizzes|length }})</h2>
+    {% for quiz in quizzes %}
+      <div class="bg-white p-5 rounded-2xl border shadow-sm space-y-4">
+        <div class="flex flex-wrap justify-between items-start gap-3">
+          <div>
+            <h3 class="font-bold text-slate-800">{{ quiz.title }}</h3>
+            <p class="text-xs text-slate-500 mt-1">{{ quiz.lesson_title or 'Хичээл сонгоогүй' }} · Бүртгэгдсэн дүн: {{ quiz.results|length }}</p>
+          </div>
+          <a href="{{ quiz.google_form_url }}" target="_blank" rel="noopener" class="px-4 py-2 bg-sky-600 text-white text-sm font-semibold rounded-xl hover:bg-sky-700">Формыг нээх ↗</a>
+        </div>
+
+        <form action="/teacher/quiz/google-form/{{ quiz.id }}/import" method="POST" enctype="multipart/form-data" class="grid md:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Google Forms → Sheet → CSV файл</label>
+            <input type="file" name="csv_file" accept=".csv,text/csv" class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-sky-50 file:text-sky-700">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">эсвэл CSV текст</label>
+            <textarea name="csv_text" rows="2" placeholder="Email Address,Score,Question 1..." class="w-full px-3 py-2 border rounded-xl text-xs font-mono"></textarea>
+          </div>
+          <div class="md:col-span-2 flex items-center gap-3">
+            <button type="submit" class="px-5 py-2 bg-sky-700 text-white text-sm font-bold rounded-xl hover:bg-sky-800">Дүнг бүртгэх</button>
+            <span class="text-xs text-slate-500">Email хаягаар системд байгаа сурагчтай тааруулж, оноог IB /8 болгон хадгална.</span>
+          </div>
+        </form>
+
+        {% if quiz.results %}
+          <div class="border-t pt-3">
+            <div class="text-xs font-bold text-slate-600 mb-2">Бүртгэгдсэн дүнүүд</div>
+            <div class="flex flex-wrap gap-2">
+              {% for r in quiz.results %}
+                <a href="/quiz/result/{{ r.id }}" class="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold hover:bg-emerald-100">
+                  {{ r.surname or '' }} {{ r.name or 'Сурагч' }} · {{ r.total_score }}/8
+                </a>
+              {% endfor %}
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    {% else %}
+      <div class="bg-white p-8 rounded-2xl border text-center text-sm text-slate-400">Одоогоор Google Form шалгалт үүсгээгүй байна.</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

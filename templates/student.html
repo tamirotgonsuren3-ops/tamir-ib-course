@@ -123,9 +123,14 @@
           <div>
             <h3 class="font-bold text-slate-800">{{ q.title }}</h3>
             <span class="text-xs text-slate-500">Сэдэв: {{ q.lesson_title }}</span>
+            {% if q.google_form_url %}
+              <span class="block mt-1 text-xs text-sky-700 font-semibold">Google Form шалгалт · IB /8</span>
+            {% endif %}
           </div>
           {% if q.sub_id %}
             <a href="/quiz/result/{{ q.sub_id }}" class="px-4 py-2 bg-emerald-600 text-white text-xs font-semibold rounded-xl hover:bg-emerald-700">Үр дүн & IB Оноо харах</a>
+          {% elif q.google_form_url %}
+            <a href="/quiz/take/{{ q.id }}" class="px-4 py-2 bg-sky-700 text-white text-xs font-semibold rounded-xl hover:bg-sky-800">Google Form-д хариулах ↗</a>
           {% else %}
             <a href="/quiz/take/{{ q.id }}" class="px-4 py-2 bg-teal-600 text-white text-xs font-semibold rounded-xl hover:bg-teal-700">Шалгалт Өгөх ➔</a>
           {% endif %}
