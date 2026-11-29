@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-6">
+  <div class="bg-white p-6 rounded-2xl border shadow-sm flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <a href="/student/ib-exam" class="text-xs text-indigo-600 hover:underline">← Шалгалтууд</a>
+      <h1 class="text-2xl font-bold text-[#714B67] mt-1">{{ exam.title }}</h1>
+      <p class="text-sm text-slate-500 mt-1">{{ exam.description or '' }}</p>
+    </div>
+    {% if time_remaining is not none %}
+      <div class="px-4 py-2 rounded-xl border bg-slate-50 text-center min-w-[150px]">
+        <div class="text-[10px] uppercase tracking-wide text-slate-500">Үлдсэн хугацаа</div>
+        <div id="timerDisplay" class="text-xl font-black text-[#714B67] tabular-nums">--:--</div>
+        <div class="text-[10px] text-slate-400">{{ time_limit_minutes }} мин</div>
+      </div>
+    {% endif %}
+  </div>
+
+  <form id="ibExamForm" action="/student/ib-exam/{{ exam.id }}/submit" method="POST" enctype="multipart/form-data" class="space-y-6">
+    <input type="hidden" name="timed_out" id="timedOutField" value="0">
+    <input type="hidden" name="typed_keys" id="typedKeysField" value="0">
+
+    <section class="bg-white p-6 rounded-2xl border shadow-sm">
+      <div class="flex items-center gap-2 mb-3">
+        <span class="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 font-black flex items-center justify-center">A</span>
+        <div>
+          <h2 class="font-bold text-slate-800">Эх сурвалж хайх, жагсаах</h2>
+          <p class="text-xs text-slate-500">Дуртай сэдвээр интернэтээс хайж, олсон эх сурвалжаа (гарчиг + URL) мөр тус бүрээр бичнэ үү. URL байвал 4 оноо.</p>
+        </div>
+      </div>
+      <textarea name="sources" rows="6" class="w-full p-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#714B67]"
+        placeholder="Жишээ:&#10;Odoo inventory documentation — https://www.odoo.com/documentation/&#10;IB MYP criteria — https://www.ibo.org/">{{ answers.get('sources') or '' }}</textarea>
+    </section>
+
+    <section class="bg-white p-6 rounded-2xl border shadow-sm">
+      <div class="flex items-center gap-2 mb-3">
+        <span class="w-8 h-8 rounded-lg bg-fuchsia-100 text-fuchsia-700 font-black flex items-center justify-center">B</span>
+        <div>
+          <h2 class="font-bold text-slate-800">Бүтээлчээр хандах — зураг, хүснэгт, chart, файл</h2>
+          <p class="text-xs text-slate-500">Сэдвийг баримт нотолгоогоор баяжуулж, холбогдох зураг/хүснэгт/chart эсвэл Word, PPT, Excel файл оруулна уу. Файл байвал 4 оноо.</p>
+        </div>
+      </div>
+      <input type="file" name="creative_files" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.svg,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt"
+        class="w-full text-sm p-3 border border-dashed rounded-xl bg-slate-50">
+      <p class="text-[11px] text-slate-400 mt-2">Файл бүр дээд тал нь 15 MB. Хэд хэдэн файл сонгож болно.</p>
+    </section>
+
+    <section class="bg-white p-6 rounded-2xl border shadow-sm">
+      <div class="flex items-center gap-2 mb-3">
+        <span class="w-8 h-8 rounded-lg bg-teal-100 text-teal-700 font-black flex items-center justify-center">C</span>
+        <div>
+          <h2 class="font-bold text-slate-800">Уншсанаа Монгол руу орчуулах</h2>
+          <p class="text-xs text-slate-500">Эхээсээ уншсан Англи хэсгээ эхний талбарт, түүний Монгол орчуулгыг хоёр дахь талбарт бичнэ үү. Хоёулаа дүүрсэн бол 4 оноо.</p>
+        </div>
+      </div>
+      <div class="grid md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">English source</label>
+          <textarea name="english_source" rows="8" class="w-full p-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-teal-500" placeholder="Paste or type the English text you read...">{{ answers.get('english_source') or '' }}</textarea>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">Монгол орчуулга</label>
+          <textarea name="mongolian_translation" rows="8" class="w-full p-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-teal-500" placeholder="Уншсан зүйлээ монгол хэлээр бичнэ үү...">{{ answers.get('mongolian_translation') or '' }}</textarea>
+        </div>
+      </div>
+    </section>
+
+    <section class="bg-white p-6 rounded-2xl border shadow-sm">
+      <div class="flex items-center gap-2 mb-3">
+        <span class="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 font-black flex items-center justify-center">D</span>
+        <div>
+          <h2 class="font-bold text-slate-800">Хурдан бичих ур чадвар</h2>
+          <p class="text-xs text-slate-500">Доорх зурган дээрх бичгийг хараад яг хуулж бичнэ үү. Энэ хэсэгт хуулж буулгах (Ctrl+V, copy/paste) хаагдсан. Бичсэн текст байвал 4 оноо.</p>
+        </div>
+      </div>
+      {% if exam.prompt_image_path %}
+        <div class="mb-4 text-center">
+          <img src="/ib-exam/prompt/{{ exam.prompt_image_path }}" class="max-h-96 mx-auto rounded-xl border shadow-sm" alt="Хуулж бичих бичгийн зураг">
+        </div>
+      {% else %}
+        <div class="mb-4 p-4 bg-amber-50 text-amber-800 rounded-xl text-sm">Багш бичигтэй зураг хараахан оруулаагүй байна.</div>
+      {% endif %}
+      <textarea id="dictationInput" name="typed_text" rows="7" class="w-full p-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-amber-500 bg-amber-50/40"
+        placeholder="Зурган дээрх бичгийг энд бичнэ үү...">{{ answers.get('typed_text') or '' }}</textarea>
+      <p id="pasteWarning" class="text-xs text-rose-600 mt-1 h-4"></p>
+    </section>
+
+    <button id="submitBtn" type="submit" class="w-full py-3 bg-[#714B67] text-white font-bold rounded-xl hover:bg-[#583950] transition shadow-md">
+      Шалгалтыг илгээх
+    </button>
+  </form>
+</div>
+
+<script>
+(function() {
+  var dictation = document.getElementById('dictationInput');
+  var keysField = document.getElementById('typedKeysField');
+  var warning = document.getElementById('pasteWarning');
+  var keyCount = parseInt(keysField.value || '0', 10);
+
+  function blocked(event) {
+    if (warning) warning.textContent = 'Энэ хэсэгт хуулж буулгахыг зөвшөөрөхгүй — өөрөө бичнэ үү.';
+    if (event) event.preventDefault();
+    return false;
+  }
+  ['paste', 'copy', 'cut', 'contextmenu', 'dragstart', 'drop'].forEach(function(type) {
+    dictation.addEventListener(type, blocked);
+  });
+  dictation.addEventListener('beforeinput', function(e) {
+    if (e.inputType && e.inputType.indexOf('insertFrom') === 0) blocked(e);
+  });
+  dictation.addEventListener('keydown', function(e) {
+    if ((e.ctrlKey || e.metaKey) && ['v', 'V', 'c', 'C', 'x', 'X'].indexOf(e.key) !== -1) {
+      blocked(e);
+      return;
+    }
+    if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete') {
+      keyCount += 1;
+      keysField.value = String(keyCount);
+    }
+  });
+})();
+</script>
+
+{% if time_remaining is not none %}
+<script>
+(function() {
+  var remaining = {{ time_remaining|int }};
+  var form = document.getElementById('ibExamForm');
+  var display = document.getElementById('timerDisplay');
+  var timedOutField = document.getElementById('timedOutField');
+  var submitBtn = document.getElementById('submitBtn');
+  var submitted = false;
+
+  function fmt(sec) {
+    sec = Math.max(0, sec);
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+  function doSubmit(isTimeout) {
+    if (submitted) return;
+    submitted = true;
+    if (isTimeout) timedOutField.value = '1';
+    if (submitBtn) submitBtn.disabled = true;
+    form.submit();
+  }
+  form.addEventListener('submit', function() { submitted = true; });
+  display.textContent = fmt(remaining);
+  var tick = setInterval(function() {
+    remaining -= 1;
+    display.textContent = fmt(remaining);
+    if (remaining <= 60) display.classList.add('text-rose-700');
+    if (remaining <= 0) { clearInterval(tick); doSubmit(true); }
+  }, 1000);
+})();
+</script>
+{% endif %}
+{% endblock %}

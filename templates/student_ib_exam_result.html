@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-6">
+  <div class="bg-white p-6 rounded-2xl border shadow-sm flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <a href="/student/ib-exam" class="text-xs text-indigo-600 hover:underline">← Шалгалтууд</a>
+      <h1 class="text-2xl font-bold text-[#714B67] mt-1">{{ exam_title }}</h1>
+      <p class="text-sm text-slate-500">{{ exam_description or '' }}</p>
+    </div>
+    <div class="text-center px-5 py-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+      <div class="text-xs text-emerald-700">Нийт оноо</div>
+      <div class="text-3xl font-black text-emerald-800">{{ submission.total_score }} / 16</div>
+      <div class="text-xs text-emerald-700">IB {{ submission.ib_score }} / 8</div>
+    </div>
+  </div>
+
+  {% if submission.timed_out %}
+    <div class="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-sm">Хугацаа дууссан тул хариулт автоматаар илгээгдсэн.</div>
+  {% endif %}
+  {% if submission.manual_note %}
+    <div class="p-3 bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-xl text-sm">Багшийн тэмдэглэл: {{ submission.manual_note }}</div>
+  {% endif %}
+
+  <div class="grid md:grid-cols-2 gap-4">
+    {% for letter in criteria_letters %}
+      {% set labels = {'A': 'Эх сурвалж', 'B': 'Бүтээлч баримт', 'C': 'Орчуулга', 'D': 'Хурдан бичих'} %}
+      {% set colors = {'A': 'blue', 'B': 'fuchsia', 'C': 'teal', 'D': 'amber'} %}
+      <div class="bg-white p-5 rounded-2xl border shadow-sm">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="w-7 h-7 rounded-lg bg-{{ colors[letter] }}-100 text-{{ colors[letter] }}-700 font-black flex items-center justify-center text-sm">{{ letter }}</span>
+            <span class="font-semibold text-sm">{{ labels[letter] }}</span>
+          </div>
+          <span class="text-lg font-black {% if criteria.get(letter, 0) %}text-emerald-700{% else %}text-slate-400{% endif %}">{{ criteria.get(letter, 0) }}/4</span>
+        </div>
+        <p class="text-xs text-slate-500 mt-3">{{ feedback.get(letter, '') }}</p>
+      </div>
+    {% endfor %}
+  </div>
+
+  {% if feedback.get('translation') %}
+    <div class="bg-white p-5 rounded-2xl border text-sm">
+      <h2 class="font-bold text-slate-800 mb-1">Орчуулгын шалгалт (зөвлөмж)</h2>
+      <p class="text-slate-600">{{ feedback.translation.get('note', '') }}</p>
+    </div>
+  {% endif %}
+  {% if feedback.get('dictation_match') %}
+    <div class="bg-white p-5 rounded-2xl border text-sm">
+      Жишигтэй нийцэл: <b>{{ feedback.dictation_match.get('similarity', 0) }}</b> — мэдээлэл зорилготой.
+    </div>
+  {% endif %}
+  {% if feedback.get('paste_suspected') %}
+    <div class="bg-rose-50 border border-rose-200 text-rose-800 p-5 rounded-2xl text-sm">
+      ⚠ {{ feedback.paste_suspected.get('note', '') }}
+    </div>
+  {% endif %}
+
+  <div class="bg-white p-5 rounded-2xl border text-sm space-y-3">
+    <h2 class="font-bold text-slate-800">Таны хариултууд</h2>
+    <div>
+      <div class="text-xs font-bold text-slate-500">A — Эх сурвалж</div>
+      <div class="whitespace-pre-wrap break-all text-xs mt-1">{{ answers.get('sources') or '—' }}</div>
+    </div>
+    <div>
+      <div class="text-xs font-bold text-slate-500">B — Бүтээлч файлууд</div>
+      {% set files = answers.get('creative_files') or [] %}
+      {% if files %}
+        <ul class="mt-1 space-y-1 text-xs">
+          {% for f in files %}<li><a class="text-indigo-700 hover:underline" href="/ib-exam/file/{{ f.path }}" target="_blank">📎 {{ f.filename }}</a></li>{% endfor %}
+        </ul>
+      {% else %}<div class="text-xs text-slate-400 mt-1">—</div>{% endif %}
+    </div>
+    <div>
+      <div class="text-xs font-bold text-slate-500">C — Англи эх / Монгол орчуулга</div>
+      <div class="whitespace-pre-wrap text-xs mt-1">{{ answers.get('english_source') or '—' }}</div>
+      <div class="whitespace-pre-wrap text-xs mt-2 text-teal-800">{{ answers.get('mongolian_translation') or '—' }}</div>
+    </div>
+    <div>
+      <div class="text-xs font-bold text-slate-500">D — Хуулж бичсэн текст</div>
+      <div class="whitespace-pre-wrap text-xs mt-1">{{ answers.get('typed_text') or '—' }}</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="space-y-8">
+  <div>
+    <h1 class="text-2xl font-bold text-[#714B67]">IB шалгалт — 4 хэсэг (A–D)</h1>
+    <p class="text-sm text-slate-500 mt-1">Хэсэг тус бүр 4 оноо, нийт 16 оноо (IB 0–8). Бүх оноо автоматаар бодогдоно; багш хүсвэл хэсэг тус бүрийг гараар засаж болно.</p>
+  </div>
+
+  {% if request.query_params.get('created') %}
+    <div class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-sm">Шалгалт үүслээ.</div>
+  {% elif request.query_params.get('error') == 'missing_title' %}
+    <div class="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-sm">Гарчиг заавал оруулна уу.</div>
+  {% endif %}
+
+  <div class="grid lg:grid-cols-3 gap-6">
+    <form action="/teacher/ib-exam" method="POST" enctype="multipart/form-data" class="lg:col-span-1 bg-white p-6 rounded-2xl border shadow-sm space-y-4">
+      <h2 class="font-bold text-lg text-slate-800">Шинэ шалгалт үүсгэх</h2>
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">Гарчиг</label>
+        <input name="title" required class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Жишээ: Odoo тайлангийн IB шалгалт">
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">Тайлбар / заавар</label>
+        <textarea name="description" rows="3" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Сурагчид өгөх заавар"></textarea>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">Анги</label>
+          <select name="grade" class="w-full px-3 py-2 border rounded-xl text-sm">
+            <option value="">Бүх анги</option>
+            {% for g in grade_options %}<option value="{{ g }}">{{ g }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">Хичээл</label>
+          <select name="lesson_id" class="w-full px-3 py-2 border rounded-xl text-sm">
+            <option value="0">Хичээл сонгоогүй</option>
+            {% for l in lessons %}<option value="{{ l.id }}">{{ l.title }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">Хугацаа (минут)</label>
+        <input type="number" name="time_limit_minutes" value="30" min="1" max="600" class="w-full px-3 py-2 border rounded-xl text-sm">
+        <p class="text-[11px] text-slate-400 mt-1">Жишээ: 30 эсвэл 40. Хугацаа дуусахад автоматаар илгээгдэнэ.</p>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">D хэсэг — бичигтэй зураг</label>
+        <input type="file" name="prompt_image" accept="image/*" class="w-full text-xs">
+        <p class="text-[11px] text-slate-400 mt-1">Сурагч зургийг хараад доторх бичгийг хуулж бичнэ.</p>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">D хэсэг — жишиг текст (сонголттой)</label>
+        <textarea name="dictation_text" rows="2" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Зураг дээрх текст — нийцлийг мэдээлэл болгон харуулна"></textarea>
+      </div>
+      <label class="flex items-start gap-2 text-xs text-slate-600">
+        <input type="checkbox" name="translation_check" class="mt-0.5 text-[#714B67]">
+        <span>Орчуулгын автомат шалгалт (Google Translate API түлхүүр байвал; үгүй бол Gemini/DeepSeek, тэгвэл бүтцийн шалгалт + багшийн хяналт)</span>
+      </label>
+      <button type="submit" class="w-full py-2 bg-[#714B67] text-white rounded-xl text-sm font-semibold hover:bg-[#583950]">Үүсгэх</button>
+    </form>
+
+    <div class="lg:col-span-2 bg-white p-6 rounded-2xl border shadow-sm">
+      <h2 class="font-bold text-lg mb-4">Шалгалтууд</h2>
+      {% if not exams %}
+        <p class="text-sm text-slate-500">Одоогоор шалгалт байхгүй байна.</p>
+      {% else %}
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="text-left text-xs uppercase text-slate-400 border-b">
+              <tr><th class="py-2">Гарчиг</th><th>Анги / Хичээл</th><th>Хугацаа</th><th>Оруулсан</th><th>Төлөв</th><th></th></tr>
+            </thead>
+            <tbody>
+              {% for e in exams %}
+              <tr class="border-b border-slate-100">
+                <td class="py-3 font-semibold">{{ e.title }}</td>
+                <td>{{ e.grade or 'Бүх анги' }} / {{ e.lesson_title or '—' }}</td>
+                <td>{{ e.time_limit_minutes }} мин</td>
+                <td>{{ e.submission_count }}</td>
+                <td>
+                  {% if e.is_active %}<span class="text-emerald-700 text-xs font-semibold">Идэвхтэй</span>
+                  {% else %}<span class="text-slate-400 text-xs">Унтраалттай</span>{% endif %}
+                </td>
+                <td class="text-right space-x-2">
+                  <a href="/teacher/ib-exam/{{ e.id }}" class="text-indigo-700 hover:underline">Дэлгэрэнгүй</a>
+                  <form action="/teacher/ib-exam/{{ e.id }}/toggle" method="POST" class="inline">
+                    <button class="text-rose-600 hover:underline text-xs">{% if e.is_active %}Унтраах{% else %}Идэвхжүүлэх{% endif %}</button>
+                  </form>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="bg-white p-6 rounded-2xl border text-sm text-slate-600">
+    <h2 class="font-bold text-slate-800 mb-2">Үнэлгээний дүрэм</h2>
+    <ul class="list-disc pl-5 space-y-1">
+      <li><b>A — Мэдлэг, ойлголт:</b> эх сурвалжийн жагсаалтад дор хаяж нэг <code>http(s)://</code> URL байвал 4 оноо.</li>
+      <li><b>B — Бүтээлч хандалт:</b> зураг, хүснэгт, chart эсвэл Word/PPT/Excel файл оруулсан бол 4 оноо.</li>
+      <li><b>C — Орчуулга:</b> Англи эх, Монгол орчуулга хоёр талбар дүүрсэн бол 4 оноо. Автомат шалгалт зөвхөн зөвлөмж өгнө.</li>
+      <li><b>D — Хурдан бичих:</b> зургийг хараад хуулж бичсэн текст байвал 4 оноо; хуулж буулгахыг браузер түвшинд хаасан.</li>
+    </ul>
+  </div>
+</div>
+{% endblock %}

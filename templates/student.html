@@ -135,5 +135,27 @@
       {% endfor %}
     </div>
   </div>
+
+  <!-- 4-part IB exams -->
+  <div class="mt-8">
+    <h2 class="text-lg font-bold text-purple-700 mb-3">🧩 IB шалгалт — 4 хэсэг (эх сурвалж · бүтээлч · орчуулга · бичих)</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {% for e in ib_exams %}
+        <div class="bg-white p-5 rounded-2xl shadow-sm border flex justify-between items-center">
+          <div>
+            <h3 class="font-bold text-slate-800">{{ e.title }}</h3>
+            <span class="text-xs text-slate-500">⏱ {{ e.time_limit_minutes }} мин · нийт 16 оноо</span>
+          </div>
+          {% if e.submission_status in ('submitted', 'graded') %}
+            <a href="/student/ib-exam/{{ e.id }}/result" class="px-4 py-2 bg-emerald-600 text-white text-xs font-semibold rounded-xl">Үр дүн: {{ e.total_score }}/16</a>
+          {% else %}
+            <a href="/student/ib-exam/{{ e.id }}" class="px-4 py-2 bg-purple-600 text-white text-xs font-semibold rounded-xl">{% if e.submission_status == 'in_progress' %}Үргэлжлүүлэх{% else %}Эхлэх →{% endif %}</a>
+          {% endif %}
+        </div>
+      {% else %}
+        <p class="text-sm text-slate-400">Одоогоор 4 хэсэгтэй шалгалт байхгүй байна.</p>
+      {% endfor %}
+    </div>
+  </div>
 </div>
 {% endblock %}

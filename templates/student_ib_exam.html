@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="space-y-6">
+  <div>
+    <h1 class="text-2xl font-bold text-[#714B67]">IB шалгалт — 4 хэсэг</h1>
+    <p class="text-sm text-slate-500 mt-1">Интернэтээс эх сурвалж хайх, бүтээлчээр хандах, англиас монгол руу орчуулах, хурдан бичих — нийт 16 оноо (IB 0–8).</p>
+  </div>
+
+  {% if request.query_params.get('error') == 'exam_inactive' %}
+    <div class="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-sm">Шалгалт идэвхгүй байна.</div>
+  {% endif %}
+
+  <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+    {% for e in exams %}
+      <div class="bg-white p-5 rounded-2xl border shadow-sm flex flex-col">
+        <div class="text-xs bg-purple-100 text-[#714B67] font-bold px-2 py-1 rounded w-fit">A · B · C · D</div>
+        <h2 class="font-bold text-lg mt-2">{{ e.title }}</h2>
+        <p class="text-xs text-slate-500 mt-1 flex-1">{{ e.description or 'Дөрвөн хэсгээс бүрдсэн IB шалгалт.' }}</p>
+        <div class="text-xs text-slate-500 mt-3">⏱ {{ e.time_limit_minutes }} минут · {{ e.grade or 'Бүх анги' }}</div>
+        <div class="mt-4 flex items-center justify-between gap-2">
+          {% if e.submission_status in ('submitted', 'graded') %}
+            <span class="text-emerald-700 text-sm font-bold">{{ e.total_score }}/16 · IB {{ e.ib_score }}</span>
+            <a href="/student/ib-exam/{{ e.id }}/result" class="px-4 py-2 bg-emerald-600 text-white text-xs font-semibold rounded-xl">Үр дүн харах</a>
+          {% elif e.submission_status == 'in_progress' %}
+            <span class="text-amber-600 text-xs font-semibold">Эхэлсэн</span>
+            <a href="/student/ib-exam/{{ e.id }}" class="px-4 py-2 bg-amber-600 text-white text-xs font-semibold rounded-xl">Үргэлжлүүлэх</a>
+          {% else %}
+            <span class="text-xs text-slate-400">Эхлээгүй</span>
+            <a href="/student/ib-exam/{{ e.id }}" class="px-4 py-2 bg-indigo-600 text-white text-xs font-semibold rounded-xl">Шалгалт эхлэх →</a>
+          {% endif %}
+        </div>
+      </div>
+    {% else %}
+      <div class="col-span-full p-8 bg-white rounded-2xl border text-center text-slate-500">Таны ангид идэвхтэй шалгалт байхгүй байна.</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

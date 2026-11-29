@@ -26,6 +26,12 @@ from homework_engine import (
     DEFAULT_MAX_SCORE,
 )
 import homework_ai
+from ib_exam_engine import (
+    ALLOWED_CREATIVE_EXTENSIONS,
+    CRITERIA as IB_EXAM_CRITERIA,
+    IMAGE_EXTENSIONS as IB_IMAGE_EXTENSIONS,
+    score_ib_exam,
+)
 
 app = FastAPI(title="EduPath IB & Odoo ERP Learning Platform")
 
@@ -36,7 +42,10 @@ UPLOAD_PHOTOS = os.path.join(BASE_DIR, "uploads", "photos")
 UPLOAD_CSV = os.path.join(BASE_DIR, "uploads", "data_analysis", "csv")
 UPLOAD_DOCX = os.path.join(BASE_DIR, "uploads", "data_analysis", "documents")
 UPLOAD_DISCIPLINE = os.path.join(BASE_DIR, "uploads", "discipline")
-for _upload_dir in (UPLOAD_LESSONS, UPLOAD_IMAGES, UPLOAD_PHOTOS, UPLOAD_CSV, UPLOAD_DOCX, UPLOAD_DISCIPLINE):
+UPLOAD_IB_EXAM_IMAGE = os.path.join(BASE_DIR, "uploads", "ib_exam", "prompts")
+UPLOAD_IB_EXAM_FILES = os.path.join(BASE_DIR, "uploads", "ib_exam", "creative")
+for _upload_dir in (UPLOAD_LESSONS, UPLOAD_IMAGES, UPLOAD_PHOTOS, UPLOAD_CSV, UPLOAD_DOCX,
+                    UPLOAD_DISCIPLINE, UPLOAD_IB_EXAM_IMAGE, UPLOAD_IB_EXAM_FILES):
     os.makedirs(_upload_dir, exist_ok=True)
 
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
@@ -123,6 +132,30 @@ def _remove_discipline_photo(filename: str | None):
         os.remove(os.path.join(UPLOAD_DISCIPLINE, os.path.basename(str(filename))))
     except OSError:
         pass
+
+
+def _save_ib_exam_upload(upload, prefix: str, directory: str, allowed: set[str],
+                         max_bytes: int = 15 * 1024 * 1024) -> tuple[str, str] | None:
+    """Save a validated upload; return (safe_name, original_name)."""
+    if not _is_upload(upload) or not getattr(upload, "filename", ""):
+        return None
+    safe = _safe_upload_name(upload.filename, prefix, allowed)
+    if not safe:
+        return None
+    content = upload.file.read(max_bytes + 1)
+    if not content or len(content) > max_bytes:
+        return None
+    with open(os.path.join(directory, safe), "wb") as buf:
+        buf.write(content)
+    return safe, os.path.basename(upload.filename.replace("\\", "/"))
+
+
+def _load_json_object(value, default: dict | None = None) -> dict:
+    try:
+        data = json.loads(value or "{}")
+        return data if isinstance(data, dict) else (default or {})
+    except (TypeError, ValueError):
+        return default or {}
 
 
 def _parse_date(value: str | None):
@@ -476,7 +509,41 @@ def init_db():
         updated_at INTEGER,
         UNIQUE(term_id, student_id, lesson_id)
     )''')
+    # 4 хэсэгтэй IB шалгалт (A-D, хэсэг тус бүр 4 оноо)
+    c.execute('''CREATE TABLE IF NOT EXISTS ib_exams (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        description TEXT,
+        grade TEXT,
+        lesson_id INTEGER,
+        prompt_image_path TEXT,
+        dictation_text TEXT,
+        time_limit_minutes INTEGER NOT NULL DEFAULT 30,
+        translation_check INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_by INTEGER,
+        created_at INTEGER,
+        updated_at INTEGER
+    )''')
+    c.execute('''CREATE TABLE IF NOT EXISTS ib_exam_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exam_id INTEGER NOT NULL,
+        student_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'in_progress',
+        answers_json TEXT NOT NULL DEFAULT '{}',
+        criteria_json TEXT,
+        total_score INTEGER,
+        ib_score REAL,
+        feedback_json TEXT,
+        started_at INTEGER,
+        submitted_at INTEGER,
+        timed_out INTEGER NOT NULL DEFAULT 0,
+        manual_note TEXT,
+        graded_at INTEGER,
+        UNIQUE(exam_id, student_id)
+    )''')
     for index_sql in (
+        "CREATE INDEX IF NOT EXISTS idx_ib_exam_submissions_exam ON ib_exam_submissions(exam_id)",
         "CREATE INDEX IF NOT EXISTS idx_lesson_timetables_term ON lesson_timetables(term_id)",
         "CREATE INDEX IF NOT EXISTS idx_lesson_sessions_term ON lesson_sessions(term_id, lesson_id, grade_id)",
         "CREATE INDEX IF NOT EXISTS idx_attendance_marks_session ON attendance_marks(session_id)",
@@ -686,8 +753,8 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
         hw_count += 1
     homework_100 = round(hw_total / hw_count, 1) if hw_count else 0.0
 
-    # Exam/quiz scores (lesson-specific): submissions for quizzes of this lesson
-    exam_rows = db.execute(
+    # Exam scores (lesson-specific): classic quizzes plus 4-part IB exams.
+    quiz_rows = db.execute(
         """SELECT s.total_score
            FROM submissions s
            JOIN quizzes q ON q.id = s.quiz_id
@@ -697,8 +764,17 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
                   OR (date(qa.submitted_at, 'unixepoch') >= ? AND date(qa.submitted_at, 'unixepoch') <= ?))""",
         (student_id, lesson_id, term_start, term_end),
     ).fetchall()
-    exam_count = len(exam_rows)
-    exam_100 = round(sum(ib_to_100(r["total_score"]) for r in exam_rows) / exam_count, 1) if exam_count else 0.0
+    ib_exam_rows = db.execute(
+        """SELECT s.ib_score FROM ib_exam_submissions s
+           JOIN ib_exams e ON e.id = s.exam_id
+           WHERE s.student_id = ? AND e.lesson_id = ? AND s.status IN ('submitted', 'graded')
+             AND date(s.submitted_at, 'unixepoch') >= ? AND date(s.submitted_at, 'unixepoch') <= ?""",
+        (student_id, lesson_id, term_start, term_end),
+    ).fetchall()
+    exam_scores = [ib_to_100(r["total_score"]) for r in quiz_rows]
+    exam_scores += [ib_to_100(r["ib_score"]) for r in ib_exam_rows]
+    exam_count = len(exam_scores)
+    exam_100 = round(sum(exam_scores) / exam_count, 1) if exam_count else 0.0
 
     # Attendance bonuses and discipline penalties/rewards from discipline_records (grade-wide, within term)
     discipline_rows = db.execute(
@@ -923,6 +999,11 @@ def teacher_dashboard(request: Request, user: dict = Depends(get_current_user), 
     published_lessons = c.fetchall()
     c.execute("SELECT quizzes.*, lessons.title as lesson_title, COALESCE(quizzes.is_active, 1) as is_active FROM quizzes JOIN lessons ON quizzes.lesson_id = lessons.id ORDER BY quizzes.id DESC")
     quizzes = c.fetchall()
+    ib_exams = [dict(row) for row in c.execute(
+        """SELECT e.*, l.title AS lesson_title,
+                  (SELECT COUNT(*) FROM ib_exam_submissions s WHERE s.exam_id = e.id) AS submission_count
+           FROM ib_exams e LEFT JOIN lessons l ON l.id = e.lesson_id ORDER BY e.id DESC"""
+    ).fetchall()]
     # return templates.TemplateResponse( request=request, name="teacher.html")
     return templates.TemplateResponse(
         request=request, 
@@ -931,7 +1012,8 @@ def teacher_dashboard(request: Request, user: dict = Depends(get_current_user), 
             "user": user,
             "lessons": lessons,
             "published_lessons": published_lessons,
-            "quizzes": quizzes
+            "quizzes": quizzes,
+            "ib_exams": ib_exams,
         }
     )
 
@@ -2199,6 +2281,17 @@ def student_dashboard(request: Request, user: dict = Depends(get_current_user), 
         (user["id"], user["grade"] or ""),
     )
     homeworks = [dict(row) for row in c.fetchall()]
+    ib_exam_rows = c.execute(
+        """SELECT e.*, s.id AS submission_id, s.status AS submission_status,
+                  s.total_score, s.ib_score
+           FROM ib_exams e
+           LEFT JOIN ib_exam_submissions s ON s.exam_id = e.id AND s.student_id = ?
+           WHERE e.is_active = 1 AND (e.grade IS NULL OR e.grade = '' OR lower(e.grade) = lower(?))
+           ORDER BY e.id DESC""",
+        (user["id"], user["grade"] or ""),
+    ).fetchall()
+    ib_exams = [dict(row) for row in ib_exam_rows
+                if not row["lesson_id"] or row["lesson_id"] in visible_ids]
     score_summary = _student_score_summary(db, user["id"])
     c.execute(
         "SELECT * FROM attendance_records WHERE student_id = ? ORDER BY date DESC, id DESC LIMIT 5",
@@ -2219,6 +2312,7 @@ def student_dashboard(request: Request, user: dict = Depends(get_current_user), 
             "lessons": lessons,
             "quizzes": quizzes,
             "homeworks": homeworks,
+            "ib_exams": ib_exams,
             "score_summary": score_summary,
             "recent_attendance": recent_attendance,
             "recent_discipline": recent_discipline,
@@ -2521,6 +2615,386 @@ def view_result(
             "eval": eval_data,
             "answers": answers_data
         }
+    )
+
+
+# --- 4 ХЭСЭГТЭЙ IB ШАЛГАЛТ (A-D, ХЭСЭГ ТУС БҮР 4 ОНОО) ---
+
+def _ib_exam_form_values(form):
+    """Normalize the shared teacher create/edit form fields."""
+    enabled = lambda key: str(form.get(key) or "").strip().lower() in ("1", "on", "true", "yes")
+    return {
+        "title": str(form.get("title") or "").strip(),
+        "description": str(form.get("description") or "").strip(),
+        "grade": str(form.get("grade") or "").strip() or None,
+        "lesson_id": _parse_int(form.get("lesson_id"), 0) or None,
+        "time_limit_minutes": _parse_int(form.get("time_limit_minutes"), 30, 1, 600),
+        "dictation_text": str(form.get("dictation_text") or "").strip() or None,
+        "translation_check": 1 if enabled("translation_check") else 0,
+        "image": form.get("prompt_image"),
+    }
+
+
+def _finalize_ib_exam(db: sqlite3.Connection, submission_id: int, exam, answers: dict,
+                      files: list[dict], typed_keys: int, timed_out: bool):
+    """Auto-grade a submission and persist scores/feedback."""
+    teacher = db.execute(
+        "SELECT gemini_api_key, deepseek_api_key FROM users WHERE id = ?",
+        (exam["created_by"],),
+    ).fetchone()
+    result = score_ib_exam(
+        sources_text=str(answers.get("sources") or ""),
+        creative_files=files,
+        english_text=str(answers.get("english_source") or ""),
+        mongolian_text=str(answers.get("mongolian_translation") or ""),
+        typed_text=str(answers.get("typed_text") or ""),
+        typed_keys=typed_keys,
+        expected_text=str(exam["dictation_text"] or ""),
+        translation_check=bool(exam["translation_check"]),
+        google_key=os.environ.get("GOOGLE_TRANSLATE_API_KEY"),
+        gemini_key=(teacher["gemini_api_key"] if teacher else None),
+        deepseek_key=(teacher["deepseek_api_key"] if teacher else None),
+    )
+    answers["creative_files"] = files
+    now = int(time.time())
+    db.execute(
+        """UPDATE ib_exam_submissions
+           SET status = 'submitted', answers_json = ?, criteria_json = ?, total_score = ?,
+               ib_score = ?, feedback_json = ?, submitted_at = COALESCE(submitted_at, ?),
+               timed_out = ?, graded_at = ?
+           WHERE id = ?""",
+        (
+            json.dumps(answers, ensure_ascii=False),
+            json.dumps(result["criteria"], ensure_ascii=False),
+            result["total_score"], result["ib_score"],
+            json.dumps(result["feedback"], ensure_ascii=False),
+            now, 1 if timed_out else 0, now, submission_id,
+        ),
+    )
+    db.commit()
+
+
+@app.get("/teacher/ib-exam", response_class=HTMLResponse)
+def teacher_ib_exam_page(request: Request, user: dict = Depends(get_current_user),
+                         db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        return RedirectResponse("/login")
+    exams = [dict(row) for row in db.execute(
+        """SELECT e.*, l.title AS lesson_title,
+                  (SELECT COUNT(*) FROM ib_exam_submissions s WHERE s.exam_id = e.id) AS submission_count
+           FROM ib_exams e LEFT JOIN lessons l ON l.id = e.lesson_id ORDER BY e.id DESC"""
+    ).fetchall()]
+    lessons = [dict(row) for row in db.execute(
+        "SELECT id, title FROM lessons ORDER BY id DESC"
+    ).fetchall()]
+    return templates.TemplateResponse(
+        request=request, name="teacher_ib_exam.html",
+        context={"user": user, "exams": exams, "lessons": lessons,
+                 "grade_options": GRADE_OPTIONS},
+    )
+
+
+@app.post("/teacher/ib-exam")
+async def teacher_ib_exam_create(request: Request, user: dict = Depends(get_current_user),
+                                 db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    form = await request.form()
+    values = _ib_exam_form_values(form)
+    if not values["title"]:
+        return RedirectResponse("/teacher/ib-exam?error=missing_title", status_code=status.HTTP_302_FOUND)
+    saved = _save_ib_exam_upload(values["image"], f"ibprompt_{user['id']}",
+                                 UPLOAD_IB_EXAM_IMAGE, IB_IMAGE_EXTENSIONS)
+    now = int(time.time())
+    db.execute(
+        """INSERT INTO ib_exams
+           (title, description, grade, lesson_id, prompt_image_path, dictation_text,
+            time_limit_minutes, translation_check, is_active, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
+        (
+            values["title"], values["description"], values["grade"], values["lesson_id"],
+            saved[0] if saved else None, values["dictation_text"],
+            values["time_limit_minutes"], values["translation_check"],
+            user["id"], now, now,
+        ),
+    )
+    db.commit()
+    return RedirectResponse("/teacher/ib-exam?created=1", status_code=status.HTTP_302_FOUND)
+
+
+@app.post("/teacher/ib-exam/{exam_id}/edit")
+async def teacher_ib_exam_edit(exam_id: int, request: Request,
+                               user: dict = Depends(get_current_user),
+                               db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    exam = db.execute("SELECT * FROM ib_exams WHERE id = ?", (exam_id,)).fetchone()
+    if not exam:
+        raise HTTPException(status_code=404)
+    form = await request.form()
+    values = _ib_exam_form_values(form)
+    if not values["title"]:
+        return RedirectResponse(f"/teacher/ib-exam/{exam_id}?error=missing_title",
+                                status_code=status.HTTP_302_FOUND)
+    image_path = exam["prompt_image_path"]
+    saved = _save_ib_exam_upload(values["image"], f"ibprompt_{user['id']}",
+                                 UPLOAD_IB_EXAM_IMAGE, IB_IMAGE_EXTENSIONS)
+    if saved:
+        image_path = saved[0]
+    db.execute(
+        """UPDATE ib_exams
+           SET title = ?, description = ?, grade = ?, lesson_id = ?, prompt_image_path = ?,
+               dictation_text = ?, time_limit_minutes = ?, translation_check = ?, updated_at = ?
+           WHERE id = ?""",
+        (
+            values["title"], values["description"], values["grade"], values["lesson_id"],
+            image_path, values["dictation_text"], values["time_limit_minutes"],
+            values["translation_check"], int(time.time()), exam_id,
+        ),
+    )
+    db.commit()
+    return RedirectResponse(f"/teacher/ib-exam/{exam_id}?updated=1", status_code=status.HTTP_302_FOUND)
+
+
+@app.post("/teacher/ib-exam/{exam_id}/toggle")
+def teacher_ib_exam_toggle(exam_id: int, user: dict = Depends(get_current_user),
+                           db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    exam = db.execute("SELECT is_active FROM ib_exams WHERE id = ?", (exam_id,)).fetchone()
+    if not exam:
+        raise HTTPException(status_code=404)
+    db.execute("UPDATE ib_exams SET is_active = ? WHERE id = ?", (0 if exam["is_active"] else 1, exam_id))
+    db.commit()
+    return RedirectResponse("/teacher/ib-exam", status_code=status.HTTP_302_FOUND)
+
+
+@app.get("/teacher/ib-exam/{exam_id}", response_class=HTMLResponse)
+def teacher_ib_exam_detail(exam_id: int, request: Request,
+                           user: dict = Depends(get_current_user),
+                           db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        return RedirectResponse("/login")
+    exam = db.execute("SELECT * FROM ib_exams WHERE id = ?", (exam_id,)).fetchone()
+    if not exam:
+        raise HTTPException(status_code=404)
+    submissions = []
+    for row in db.execute(
+        """SELECT s.*, u.name, u.surname, u.username, u.student_code
+           FROM ib_exam_submissions s JOIN users u ON u.id = s.student_id
+           WHERE s.exam_id = ? ORDER BY u.surname, u.name""",
+        (exam_id,),
+    ).fetchall():
+        item = dict(row)
+        item["criteria"] = _load_json_object(row["criteria_json"])
+        item["answers"] = _load_json_object(row["answers_json"])
+        item["feedback"] = _load_json_object(row["feedback_json"])
+        submissions.append(item)
+    return templates.TemplateResponse(
+        request=request, name="teacher_ib_exam_detail.html",
+        context={"user": user, "exam": dict(exam), "submissions": submissions,
+                 "criteria": IB_EXAM_CRITERIA, "grade_options": GRADE_OPTIONS,
+                 "lessons": [dict(row) for row in db.execute(
+                     "SELECT id, title FROM lessons ORDER BY id DESC"
+                 ).fetchall()]},
+    )
+
+
+@app.post("/teacher/ib-exam/{exam_id}/submission/{submission_id}/grade")
+async def teacher_ib_exam_manual_grade(
+    exam_id: int, submission_id: int, request: Request,
+    user: dict = Depends(get_current_user), db: sqlite3.Connection = Depends(get_db),
+):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    sub = db.execute(
+        "SELECT * FROM ib_exam_submissions WHERE id = ? AND exam_id = ?",
+        (submission_id, exam_id),
+    ).fetchone()
+    if not sub:
+        raise HTTPException(status_code=404)
+    form = await request.form()
+    criteria = _load_json_object(sub["criteria_json"], {letter: 0 for letter in IB_EXAM_CRITERIA})
+    for letter in IB_EXAM_CRITERIA:
+        criteria[letter] = _parse_int(form.get(f"score_{letter}"), 0, 0, 4)
+    total = sum(int(criteria[letter]) for letter in IB_EXAM_CRITERIA)
+    db.execute(
+        """UPDATE ib_exam_submissions
+           SET criteria_json = ?, total_score = ?, ib_score = ?, status = 'graded',
+               manual_note = ?, graded_at = ?
+           WHERE id = ?""",
+        (
+            json.dumps(criteria, ensure_ascii=False), total, round(total / 2, 1),
+            str(form.get("manual_note") or "").strip()[:2000], int(time.time()), submission_id,
+        ),
+    )
+    db.commit()
+    return RedirectResponse(f"/teacher/ib-exam/{exam_id}?saved=1", status_code=status.HTTP_302_FOUND)
+
+
+@app.get("/ib-exam/prompt/{filename}")
+def ib_exam_prompt_image(filename: str, user: dict = Depends(get_current_user)):
+    if not user:
+        raise HTTPException(status_code=403)
+    safe = os.path.basename(filename)
+    return FileResponse(os.path.join(UPLOAD_IB_EXAM_IMAGE, safe))
+
+
+@app.get("/ib-exam/file/{filename}")
+def ib_exam_creative_file(filename: str, user: dict = Depends(get_current_user)):
+    if not user:
+        raise HTTPException(status_code=403)
+    safe = os.path.basename(filename)
+    return FileResponse(os.path.join(UPLOAD_IB_EXAM_FILES, safe))
+
+
+@app.get("/student/ib-exam", response_class=HTMLResponse)
+def student_ib_exam_page(request: Request, user: dict = Depends(get_current_user),
+                         db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "student":
+        return RedirectResponse("/login")
+    visible_ids = {lesson["id"] for lesson in _visible_lessons_for_student(db, user["grade"] or "")}
+    rows = db.execute(
+        """SELECT e.*, s.id AS submission_id, s.status AS submission_status,
+                  s.total_score, s.ib_score
+           FROM ib_exams e
+           LEFT JOIN ib_exam_submissions s ON s.exam_id = e.id AND s.student_id = ?
+           WHERE e.is_active = 1 AND (e.grade IS NULL OR e.grade = '' OR lower(e.grade) = lower(?))
+           ORDER BY e.id DESC""",
+        (user["id"], user["grade"] or ""),
+    ).fetchall()
+    exams = [dict(row) for row in rows
+             if not row["lesson_id"] or row["lesson_id"] in visible_ids]
+    return templates.TemplateResponse(
+        request=request, name="student_ib_exam.html",
+        context={"user": user, "exams": exams},
+    )
+
+
+@app.get("/student/ib-exam/{exam_id}", response_class=HTMLResponse)
+def student_ib_exam_take(exam_id: int, request: Request,
+                         user: dict = Depends(get_current_user),
+                         db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "student":
+        return RedirectResponse("/login")
+    exam = db.execute("SELECT * FROM ib_exams WHERE id = ?", (exam_id,)).fetchone()
+    if not exam:
+        raise HTTPException(status_code=404)
+    if not exam["is_active"]:
+        return RedirectResponse("/student?error=exam_inactive", status_code=status.HTTP_302_FOUND)
+    if (exam["grade"] or "") and (exam["grade"] or "").lower() != (user["grade"] or "").lower():
+        raise HTTPException(status_code=404)
+    if exam["lesson_id"] and exam["lesson_id"] not in {
+        lesson["id"] for lesson in _visible_lessons_for_student(db, user["grade"] or "")
+    }:
+        raise HTTPException(status_code=404)
+
+    now = int(time.time())
+    sub = db.execute(
+        "SELECT * FROM ib_exam_submissions WHERE exam_id = ? AND student_id = ?",
+        (exam_id, user["id"]),
+    ).fetchone()
+    if sub and sub["status"] in ("submitted", "graded"):
+        return RedirectResponse(f"/student/ib-exam/{exam_id}/result", status_code=status.HTTP_302_FOUND)
+    if sub:
+        submission_id = sub["id"]
+        started_at = sub["started_at"] or now
+        if not sub["started_at"]:
+            db.execute("UPDATE ib_exam_submissions SET started_at = ? WHERE id = ?", (now, submission_id))
+            db.commit()
+    else:
+        db.execute(
+            """INSERT INTO ib_exam_submissions
+               (exam_id, student_id, status, started_at, answers_json)
+               VALUES (?, ?, 'in_progress', ?, '{}')""",
+            (exam_id, user["id"], now),
+        )
+        db.commit()
+        submission_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+        started_at = now
+
+    time_limit = int(exam["time_limit_minutes"] or 0)
+    remaining = max(0, started_at + time_limit * 60 - now) if time_limit else None
+    if remaining is not None and remaining <= 0:
+        _finalize_ib_exam(db, submission_id, exam, {}, [], 0, True)
+        return RedirectResponse(f"/student/ib-exam/{exam_id}/result", status_code=status.HTTP_302_FOUND)
+
+    answers = _load_json_object(sub["answers_json"]) if sub else {}
+    return templates.TemplateResponse(
+        request=request, name="student_ib_exam_take.html",
+        context={"user": user, "exam": dict(exam), "answers": answers,
+                 "time_limit_minutes": time_limit, "time_remaining": remaining},
+    )
+
+
+@app.post("/student/ib-exam/{exam_id}/submit")
+async def student_ib_exam_submit(exam_id: int, request: Request,
+                                 user: dict = Depends(get_current_user),
+                                 db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "student":
+        raise HTTPException(status_code=403)
+    exam = db.execute("SELECT * FROM ib_exams WHERE id = ?", (exam_id,)).fetchone()
+    if not exam or not exam["is_active"]:
+        raise HTTPException(status_code=403, detail="Шалгалт идэвхгүй байна")
+    sub = db.execute(
+        "SELECT * FROM ib_exam_submissions WHERE exam_id = ? AND student_id = ?",
+        (exam_id, user["id"]),
+    ).fetchone()
+    if not sub:
+        raise HTTPException(status_code=400, detail="Шалгалт эхлээгүй байна")
+    if sub["status"] in ("submitted", "graded"):
+        return RedirectResponse(f"/student/ib-exam/{exam_id}/result", status_code=status.HTTP_302_FOUND)
+
+    form = await request.form()
+    timed_out = str(form.get("timed_out") or "").strip().lower() in ("1", "true", "yes")
+    time_limit = int(exam["time_limit_minutes"] or 0)
+    if time_limit and sub["started_at"]:
+        if int(time.time()) > sub["started_at"] + time_limit * 60 + 5:
+            timed_out = True
+
+    files = []
+    for upload in form.getlist("creative_files"):
+        saved = _save_ib_exam_upload(upload, f"ibcreative_{user['id']}",
+                                     UPLOAD_IB_EXAM_FILES, ALLOWED_CREATIVE_EXTENSIONS)
+        if saved:
+            files.append({"filename": saved[1], "path": saved[0]})
+
+    answers = {
+        "sources": str(form.get("sources") or "")[:12000],
+        "english_source": str(form.get("english_source") or "")[:12000],
+        "mongolian_translation": str(form.get("mongolian_translation") or "")[:12000],
+        "typed_text": str(form.get("typed_text") or "")[:12000],
+    }
+    typed_keys = _parse_int(form.get("typed_keys"), 0, 0, 100000)
+    _finalize_ib_exam(db, sub["id"], exam, answers, files, typed_keys, timed_out)
+    return RedirectResponse(f"/student/ib-exam/{exam_id}/result", status_code=status.HTTP_302_FOUND)
+
+
+@app.get("/student/ib-exam/{exam_id}/result", response_class=HTMLResponse)
+def student_ib_exam_result(exam_id: int, request: Request,
+                           user: dict = Depends(get_current_user),
+                           db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "student":
+        return RedirectResponse("/login")
+    sub = db.execute(
+        """SELECT s.*, e.title AS exam_title, e.description
+           FROM ib_exam_submissions s JOIN ib_exams e ON e.id = s.exam_id
+           WHERE s.exam_id = ? AND s.student_id = ?""",
+        (exam_id, user["id"]),
+    ).fetchone()
+    if not sub:
+        raise HTTPException(status_code=404)
+    return templates.TemplateResponse(
+        request=request, name="student_ib_exam_result.html",
+        context={
+            "user": user, "exam_id": exam_id,
+            "exam_title": sub["exam_title"], "exam_description": sub["description"],
+            "submission": dict(sub),
+            "criteria": _load_json_object(sub["criteria_json"]),
+            "answers": _load_json_object(sub["answers_json"]),
+            "feedback": _load_json_object(sub["feedback_json"]),
+            "criteria_letters": IB_EXAM_CRITERIA,
+        },
     )
 
 
