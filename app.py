@@ -32,6 +32,20 @@ from ib_exam_engine import (
     IMAGE_EXTENSIONS as IB_IMAGE_EXTENSIONS,
     score_ib_exam,
 )
+from seven11_engine import (
+    build_sample_script,
+    criteria_from,
+    field_specs,
+    generate_exam_data,
+    normalize_params,
+    score_answers,
+)
+from face_auth import (
+    available as face_auth_available,
+    decode_data_url as decode_face_data_url,
+    enroll_from_bytes as enroll_faces_from_bytes,
+    verify_image as verify_face_image,
+)
 
 app = FastAPI(title="EduPath IB & Odoo ERP Learning Platform")
 
@@ -44,8 +58,10 @@ UPLOAD_DOCX = os.path.join(BASE_DIR, "uploads", "data_analysis", "documents")
 UPLOAD_DISCIPLINE = os.path.join(BASE_DIR, "uploads", "discipline")
 UPLOAD_IB_EXAM_IMAGE = os.path.join(BASE_DIR, "uploads", "ib_exam", "prompts")
 UPLOAD_IB_EXAM_FILES = os.path.join(BASE_DIR, "uploads", "ib_exam", "creative")
+UPLOAD_SEVEN11 = os.path.join(BASE_DIR, "uploads", "seven11", "data")
 for _upload_dir in (UPLOAD_LESSONS, UPLOAD_IMAGES, UPLOAD_PHOTOS, UPLOAD_CSV, UPLOAD_DOCX,
-                    UPLOAD_DISCIPLINE, UPLOAD_IB_EXAM_IMAGE, UPLOAD_IB_EXAM_FILES):
+                    UPLOAD_DISCIPLINE, UPLOAD_IB_EXAM_IMAGE, UPLOAD_IB_EXAM_FILES,
+                    UPLOAD_SEVEN11):
     os.makedirs(_upload_dir, exist_ok=True)
 
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
@@ -63,9 +79,20 @@ def parse_grade(grade: str):
     return (n, m.group(2))
 
 
+IB_EXAM_MAX_TOTAL = 16  # 4 criteria x 4 points
+
+
 def ib_to_100(total_score) -> float:
     try:
         return round(float(total_score) * 12.5, 1)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def ib_exam_to_100(total_score) -> float:
+    """Convert a 4-part IB exam total (0-16) into the traditional 0-100 mark."""
+    try:
+        return round(float(total_score) / IB_EXAM_MAX_TOTAL * 100.0, 1)
     except (TypeError, ValueError):
         return 0.0
 
@@ -78,12 +105,12 @@ def ts_to_datetime(value):
 
 
 templates.env.globals["ib_to_100"] = ib_to_100
+templates.env.globals["ib_exam_to_100"] = ib_exam_to_100
 templates.env.globals["grade_options"] = GRADE_OPTIONS
 templates.env.filters["datetime"] = ts_to_datetime
 
 WEEKDAY_NAMES = ("Даваа", "Мягмар", "Лхагва", "Пүрэв", "Баасан", "Бямба", "Ням")
 CRITERION_LETTERS = ("A", "B", "C", "D")
-TERM_WEIGHTS = {"criteria": 0.35, "attendance": 0.20, "homework": 0.15, "exam": 0.15, "data_analysis": 0.15}
 
 
 def _round1(value) -> float:
@@ -158,6 +185,10 @@ def _load_json_object(value, default: dict | None = None) -> dict:
         return default or {}
 
 
+templates.env.globals["from_json"] = _load_json_object
+templates.env.filters["from_json"] = _load_json_object
+
+
 def _parse_date(value: str | None):
     try:
         return datetime.strptime((value or "").strip()[:10], "%Y-%m-%d").date()
@@ -197,6 +228,26 @@ def _csv_dicts(text: str) -> list[dict]:
     ]
 
 
+def _csv_row_lower(row: dict) -> dict:
+    """CSV гарчгийг жижиг үсэгт оруулж, сургуулийн/хуучин форматыг хоёуланг танина."""
+    return {str(k or "").strip().lower(): str(v or "").strip() for k, v in row.items() if k}
+
+
+def _school_csv_grade(value: str):
+    """Year Group (жишээ нь 2026-12b) -> ангийн нэр (12b)."""
+    match = re.fullmatch(r"\d{4}-(\d{1,2}[a-z])", (value or "").strip().lower())
+    if not match:
+        return None
+    grade = match.group(1)
+    return grade if parse_grade(grade) else None
+
+
+def _csv_gender(value: str) -> str:
+    raw = (value or "").strip()
+    return {"male": "Эр", "female": "Эм", "m": "Эр", "f": "Эм",
+            "эрэгтэй": "Эр", "эмэгтэй": "Эм"}.get(raw.lower(), raw)
+
+
 # --- DATABASE SETUP (SQLite) ---
 DB_PATH = os.path.join(BASE_DIR, "edupath.db")
 
@@ -234,6 +285,15 @@ def init_db():
     })
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_student_code ON users(student_code) WHERE student_code IS NOT NULL")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email IS NOT NULL")
+    # Царай таних сургалтын векторууд (зураг биш, зөвхөн SFace онцлог)
+    c.execute('''CREATE TABLE IF NOT EXISTS face_encodings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        student_id INTEGER NOT NULL,
+        encoding BLOB NOT NULL,
+        photo_path TEXT,
+        created_at INTEGER
+    )''')
+    c.execute("CREATE INDEX IF NOT EXISTS idx_face_encodings_student ON face_encodings(student_id)")
     # Хичээлүүд (lesson.html)
     c.execute('''CREATE TABLE IF NOT EXISTS lessons (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -356,6 +416,7 @@ def init_db():
     )''')
     _ensure_columns(c, "discipline_records", {
         "photo_path": "photo_path TEXT",
+        "period": "period INTEGER",
     })
     c.execute(
         "CREATE INDEX IF NOT EXISTS idx_discipline_student_date ON discipline_records(student_id, date)"
@@ -520,11 +581,13 @@ def init_db():
         dictation_text TEXT,
         time_limit_minutes INTEGER NOT NULL DEFAULT 30,
         translation_check INTEGER NOT NULL DEFAULT 0,
+        b_no_paste INTEGER NOT NULL DEFAULT 0,
         is_active INTEGER NOT NULL DEFAULT 1,
         created_by INTEGER,
         created_at INTEGER,
         updated_at INTEGER
     )''')
+    _ensure_columns(c, "ib_exams", {"b_no_paste": "b_no_paste INTEGER NOT NULL DEFAULT 0"})
     c.execute('''CREATE TABLE IF NOT EXISTS ib_exam_submissions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         exam_id INTEGER NOT NULL,
@@ -542,7 +605,55 @@ def init_db():
         graded_at INTEGER,
         UNIQUE(exam_id, student_id)
     )''')
+    # Seven11 борлуулалтын өгөгдлийн шинжилгээ — зөв хариултыг үүсгэх үед хадгална.
+    c.execute('''CREATE TABLE IF NOT EXISTS seven11_exams (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        description TEXT,
+        grade TEXT,
+        lesson_id INTEGER,
+        branch_count INTEGER NOT NULL DEFAULT 8,
+        company_count INTEGER NOT NULL DEFAULT 4,
+        product_count INTEGER NOT NULL DEFAULT 4,
+        row_count INTEGER NOT NULL DEFAULT 3000,
+        price_min INTEGER NOT NULL DEFAULT 5000,
+        price_max INTEGER NOT NULL DEFAULT 50000,
+        tax_rate INTEGER NOT NULL DEFAULT 15,
+        mistakes_allowed INTEGER NOT NULL DEFAULT 2,
+        time_limit_minutes INTEGER NOT NULL DEFAULT 60,
+        allow_script INTEGER NOT NULL DEFAULT 1,
+        csv_path TEXT,
+        correct_json TEXT NOT NULL DEFAULT '{}',
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_by INTEGER,
+        created_at INTEGER,
+        updated_at INTEGER
+    )''')
+    c.execute('''CREATE TABLE IF NOT EXISTS seven11_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exam_id INTEGER NOT NULL,
+        student_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'in_progress',
+        answers_json TEXT NOT NULL DEFAULT '{}',
+        attempts_json TEXT NOT NULL DEFAULT '[]',
+        wrong_count INTEGER NOT NULL DEFAULT 0,
+        best_accuracy INTEGER NOT NULL DEFAULT 0,
+        downloads_json TEXT NOT NULL DEFAULT '{}',
+        criteria_json TEXT,
+        total_score INTEGER,
+        ib_score REAL,
+        feedback_json TEXT,
+        started_at INTEGER,
+        submitted_at INTEGER,
+        graded_at INTEGER,
+        UNIQUE(exam_id, student_id)
+    )''')
+    _ensure_columns(c, "seven11_exams", {
+        "allow_script": "allow_script INTEGER NOT NULL DEFAULT 1",
+        "correct_json": "correct_json TEXT NOT NULL DEFAULT '{}'",
+    })
     for index_sql in (
+        "CREATE INDEX IF NOT EXISTS idx_seven11_sub_exam ON seven11_submissions(exam_id)",
         "CREATE INDEX IF NOT EXISTS idx_ib_exam_submissions_exam ON ib_exam_submissions(exam_id)",
         "CREATE INDEX IF NOT EXISTS idx_lesson_timetables_term ON lesson_timetables(term_id)",
         "CREATE INDEX IF NOT EXISTS idx_lesson_sessions_term ON lesson_sessions(term_id, lesson_id, grade_id)",
@@ -674,134 +785,94 @@ def _session_ids(db: sqlite3.Connection, term_id: int, lesson_id: int, grade_id:
 
 def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
                           lesson_id: int, grade_id: int) -> dict:
-    sessions = _session_ids(db, term_id, lesson_id, grade_id)
-    session_count = len(sessions)
-    setting = _attendance_setting(db, term_id, grade_id, lesson_id)
-    placeholders = ",".join("?" for _ in sessions) or "NULL"
+    """Term mark = average of the term's 4-part IB exams, with discipline points off Criterion D.
 
+    Attendance, homework, data-analysis and classic quiz scores are deliberately not
+    part of the term mark. Multiple exams in the same term are averaged per criterion.
+    """
     term = db.execute("SELECT start_date, end_date FROM academic_terms WHERE id = ?", (term_id,)).fetchone()
     term_start = (term["start_date"] if term else "") or "0000-01-01"
     term_end = (term["end_date"] if term else "") or "9999-12-31"
     grade_name = _grade_name(db, grade_id)
 
-    # Grade-wide components (not lesson-specific) are normalized by lesson count in term to avoid double counting.
-    lesson_count = db.execute(
-        "SELECT COUNT(DISTINCT lesson_id) FROM lesson_sessions WHERE term_id = ? AND grade_id = ?",
-        (term_id, grade_id),
-    ).fetchone()[0] or 0
-    if not lesson_count:
-        lesson_count = db.execute(
-            "SELECT COUNT(DISTINCT lesson_id) FROM lesson_timetables WHERE term_id = ? AND grade_id = ?",
-            (term_id, grade_id),
-        ).fetchone()[0] or 0
-    lesson_count = max(1, int(lesson_count))
-
-    attendance_points = db.execute(
-        f"SELECT COALESCE(SUM(points), 0) FROM attendance_marks WHERE session_id IN ({placeholders}) AND student_id = ?",
-        (*sessions, student_id),
-    ).fetchone()[0] or 0
-    attendance_100 = min(100.0, round(float(attendance_points) / setting["total_points"] * 100, 1))
-
-    criteria_sum = db.execute(
-        f"SELECT COALESCE(SUM(score), 0) FROM criteria_scores WHERE session_id IN ({placeholders}) AND student_id = ?",
-        (*sessions, student_id),
-    ).fetchone()[0] or 0
-    criteria_ib = min(8.0, _round1(float(criteria_sum) / max(1, session_count)))
-    criteria_100 = round(criteria_ib * 12.5, 1)
-
-    conduct_points = db.execute(
-        f"SELECT COALESCE(SUM(points), 0) FROM lesson_conduct_records WHERE session_id IN ({placeholders}) AND student_id = ?",
-        (*sessions, student_id),
-    ).fetchone()[0] or 0
-
-    da_rows = db.execute(
-        """SELECT id, max_score FROM data_analysis_assignments
-           WHERE term_id = ? AND lesson_id = ? AND grade_id = ? AND is_active = 1""",
-        (term_id, lesson_id, grade_id),
-    ).fetchall()
-    da_max = sum(int(r["max_score"] or 0) for r in da_rows)
-    da_score = 0.0
-    if da_rows:
-        ids = ",".join("?" for _ in da_rows)
-        da_score = db.execute(
-            f"""SELECT COALESCE(SUM(score), 0) FROM data_analysis_submissions
-                WHERE assignment_id IN ({ids}) AND student_id = ? AND status = 'graded'""",
-            (*[r["id"] for r in da_rows], student_id),
-        ).fetchone()[0] or 0
-    da_100 = min(100.0, round(float(da_score) / max(1, da_max) * 100, 1)) if da_max else 0.0
-    da_ib = round(da_100 / 12.5, 1)
-
-    # Homework scores (grade-wide, attributed to term by due_date/created_at)
-    homework_rows = db.execute(
-        """SELECT h.id, h.max_score, hs.score
-           FROM homework h
-           LEFT JOIN homework_submissions hs ON hs.homework_id = h.id AND hs.student_id = ?
-           WHERE lower(h.grade) = lower(?)
-             AND COALESCE(h.is_active, 1) = 1
-             AND (
-               (h.due_date IS NOT NULL AND h.due_date != '' AND substr(h.due_date,1,10) >= ? AND substr(h.due_date,1,10) <= ?)
-               OR ((h.due_date IS NULL OR h.due_date = '') AND date(h.created_at, 'unixepoch') >= ? AND date(h.created_at, 'unixepoch') <= ?)
-             )""",
-        (student_id, grade_name, term_start, term_end, term_start, term_end),
-    ).fetchall()
-    hw_total = 0.0
-    hw_count = 0
-    for hw in homework_rows:
-        hw_max = max(1, int(hw["max_score"] or 0))
-        hw_score = float(hw["score"] or 0) if hw["score"] is not None else 0.0
-        hw_total += min(100.0, hw_score / hw_max * 100.0)
-        hw_count += 1
-    homework_100 = round(hw_total / hw_count, 1) if hw_count else 0.0
-
-    # Exam scores (lesson-specific): classic quizzes plus 4-part IB exams.
-    quiz_rows = db.execute(
-        """SELECT s.total_score
-           FROM submissions s
-           JOIN quizzes q ON q.id = s.quiz_id
-           LEFT JOIN quiz_attempts qa ON qa.quiz_id = s.quiz_id AND qa.student_id = s.student_id
-           WHERE s.student_id = ? AND q.lesson_id = ?
-             AND (qa.submitted_at IS NULL
-                  OR (date(qa.submitted_at, 'unixepoch') >= ? AND date(qa.submitted_at, 'unixepoch') <= ?))""",
-        (student_id, lesson_id, term_start, term_end),
-    ).fetchall()
-    ib_exam_rows = db.execute(
-        """SELECT s.ib_score FROM ib_exam_submissions s
+    # Only the new four-part IB exams count; exams without a lesson count for every lesson view.
+    exam_rows = db.execute(
+        """SELECT e.id AS exam_id, e.title, s.criteria_json, s.total_score, s.ib_score
+           FROM ib_exam_submissions s
            JOIN ib_exams e ON e.id = s.exam_id
-           WHERE s.student_id = ? AND e.lesson_id = ? AND s.status IN ('submitted', 'graded')
-             AND date(s.submitted_at, 'unixepoch') >= ? AND date(s.submitted_at, 'unixepoch') <= ?""",
-        (student_id, lesson_id, term_start, term_end),
+           WHERE s.student_id = ?
+             AND s.status IN ('submitted', 'graded')
+             AND s.submitted_at IS NOT NULL
+             AND date(s.submitted_at, 'unixepoch') >= ? AND date(s.submitted_at, 'unixepoch') <= ?
+             AND (e.lesson_id IS NULL OR e.lesson_id = 0 OR e.lesson_id = ?)
+             AND (e.grade IS NULL OR e.grade = '' OR lower(e.grade) = lower(?))
+           ORDER BY s.submitted_at, s.id""",
+        (student_id, term_start, term_end, lesson_id, grade_name),
     ).fetchall()
-    exam_scores = [ib_to_100(r["total_score"]) for r in quiz_rows]
-    exam_scores += [ib_to_100(r["ib_score"]) for r in ib_exam_rows]
-    exam_count = len(exam_scores)
-    exam_100 = round(sum(exam_scores) / exam_count, 1) if exam_count else 0.0
 
-    # Attendance bonuses and discipline penalties/rewards from discipline_records (grade-wide, within term)
-    discipline_rows = db.execute(
-        """SELECT COALESCE(SUM(CASE WHEN score_delta > 0 THEN score_delta ELSE 0 END), 0) as bonus,
-                  COALESCE(SUM(CASE WHEN score_delta < 0 THEN score_delta ELSE 0 END), 0) as penalty,
-                  COALESCE(SUM(score_delta), 0) as total
-           FROM discipline_records
-           WHERE student_id = ? AND lower(grade) = lower(?) AND date >= ? AND date <= ?""",
+    exams = []
+    criteria_total = {letter: 0.0 for letter in CRITERION_LETTERS}
+    for row in exam_rows:
+        saved = _load_json_object(row["criteria_json"])
+        per_exam = {}
+        for letter in CRITERION_LETTERS:
+            try:
+                points = max(0.0, min(4.0, float(saved.get(letter, 0) or 0)))
+            except (TypeError, ValueError):
+                points = 0.0
+            per_exam[letter] = points
+            criteria_total[letter] += points
+        exams.append({
+            "id": row["exam_id"], "title": row["title"],
+            "criteria": per_exam, "total": round(sum(per_exam.values()), 1),
+        })
+
+    exam_count = len(exams)
+    criteria_avg = {
+        letter: round(criteria_total[letter] / exam_count, 2) if exam_count else 0.0
+        for letter in CRITERION_LETTERS
+    }
+
+    # Discipline evidence inside the term. Attendance-generated records are excluded:
+    # attendance no longer carries any score. Both penalties and rewards affect Criterion D.
+    evidence_rows = db.execute(
+        """SELECT dr.*, u.name AS student_name, u.surname AS student_surname,
+                  t.name AS teacher_name, t.surname AS teacher_surname
+           FROM discipline_records dr
+           JOIN users u ON u.id = dr.student_id
+           LEFT JOIN users t ON t.id = dr.created_by
+           WHERE dr.student_id = ? AND lower(COALESCE(dr.grade, '')) = lower(?)
+             AND dr.date >= ? AND dr.date <= ?
+             AND COALESCE(dr.source, '') != 'attendance'
+           ORDER BY dr.date, dr.id""",
         (student_id, grade_name, term_start, term_end),
-    ).fetchone()
-    attendance_bonus = _round1((discipline_rows["bonus"] if discipline_rows else 0) / lesson_count)
-    discipline_penalty = _round1((discipline_rows["penalty"] if discipline_rows else 0) / lesson_count)
-    discipline_adjust = _round1((discipline_rows["total"] if discipline_rows else 0) / lesson_count)
+    ).fetchall()
+    evidence = [dict(row) for row in evidence_rows]
+    penalty_raw = sum(abs(int(row["score_delta"] or 0)) for row in evidence_rows
+                      if int(row["score_delta"] or 0) < 0)
+    bonus_raw = sum(int(row["score_delta"] or 0) for row in evidence_rows
+                    if int(row["score_delta"] or 0) > 0)
 
-    # Conduct is lesson/session-specific (negative). Discipline/attendance-bonus adjustments are grade-wide normalized.
-    adjustment_points = _round1(float(conduct_points) + discipline_adjust)
+    sessions = _session_ids(db, term_id, lesson_id, grade_id)
+    placeholders = ",".join("?" for _ in sessions) or "NULL"
+    conduct_points = db.execute(
+        f"SELECT COALESCE(SUM(points), 0) FROM lesson_conduct_records "
+        f"WHERE session_id IN ({placeholders}) AND student_id = ?",
+        (*sessions, student_id),
+    ).fetchone()[0] or 0
+    conduct_points = _round1(conduct_points)
+    d_deduction = min(4.0, _round1(float(penalty_raw) + max(0.0, -conduct_points)))
+    d_bonus = min(4.0, _round1(float(bonus_raw) + max(0.0, conduct_points)))
 
-    computed_100 = round(
-        criteria_100 * TERM_WEIGHTS["criteria"]
-        + attendance_100 * TERM_WEIGHTS["attendance"]
-        + homework_100 * TERM_WEIGHTS["homework"]
-        + exam_100 * TERM_WEIGHTS["exam"]
-        + da_100 * TERM_WEIGHTS["data_analysis"]
-        + adjustment_points, 1,
-    )
-    computed_100 = max(0.0, min(100.0, computed_100))
-    computed_ib = min(8.0, round(computed_100 / 12.5, 1))
+    d_before = criteria_avg["D"]
+    d_after = max(0.0, min(4.0, _round1(d_before - d_deduction + d_bonus)))
+    criteria_final = dict(criteria_avg)
+    criteria_final["D"] = d_after
+
+    exam_total = round(sum(criteria_final.values()), 2)
+    exam_100 = ib_exam_to_100(exam_total)
+    computed_100 = exam_100
+    computed_ib = round(exam_total / 2, 1)
 
     override = db.execute(
         "SELECT * FROM term_grade_overrides WHERE term_id = ? AND student_id = ? AND lesson_id = ?",
@@ -816,29 +887,21 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
         )
 
     return {
-        "sessions": session_count,
-        "attendance_points": _round1(attendance_points),
-        "attendance_max": setting["total_points"],
-        "attendance_100": attendance_100,
-        "attendance_ib": min(8.0, round(attendance_100 / 12.5, 1)),
-        "criteria_raw": _round1(criteria_sum),
-        "criteria_ib": criteria_ib,
-        "criteria_100": criteria_100,
-        "conduct_points": _round1(conduct_points),
-        "da_score": _round1(da_score),
-        "da_max": da_max,
-        "da_100": da_100,
-        "da_ib": da_ib,
-        "homework_100": homework_100,
-        "homework_count": hw_count,
-        "homework_ib": round(homework_100 / 12.5, 1),
-        "exam_100": exam_100,
+        "sessions": len(sessions),
         "exam_count": exam_count,
-        "exam_ib": round(exam_100 / 12.5, 1),
-        "attendance_bonus": attendance_bonus,
-        "discipline_penalty": discipline_penalty,
-        "discipline_adjust": discipline_adjust,
-        "adjustment_points": adjustment_points,
+        "exams": exams,
+        "criteria_avg": criteria_avg,
+        "criteria_final": criteria_final,
+        "criteria_letters": CRITERION_LETTERS,
+        "d_before": d_before,
+        "d_deduction": d_deduction,
+        "d_bonus": d_bonus,
+        "d_adjust": round(d_after - d_before, 2),
+        "conduct_points": conduct_points,
+        "penalty_records": evidence,
+        "exam_total": exam_total,
+        "exam_100": exam_100,
+        "exam_ib": computed_ib,
         "computed_100": computed_100,
         "computed_ib": computed_ib,
         "final_100": final_100,
@@ -986,6 +1049,199 @@ def logout():
     response.delete_cookie("user_id")
     return response
 
+
+# --- PROFILE PHOTO, TEACHER PASSWORD RESET, FACE LOGIN ---
+
+def _train_student_face(db: sqlite3.Connection, student_id: int) -> tuple[bool, str]:
+    """(Re)build face features for one student from their profile photo."""
+    if not face_auth_available():
+        return False, "unavailable"
+    row = db.execute(
+        "SELECT photo_path FROM users WHERE id = ? AND role = 'student'", (student_id,)
+    ).fetchone()
+    if not row:
+        return False, "missing"
+    photo = row["photo_path"] or ""
+    if not photo:
+        return False, "no_photo"
+    path = os.path.join(UPLOAD_PHOTOS, os.path.basename(photo))
+    if not os.path.isfile(path):
+        return False, "no_photo"
+    with open(path, "rb") as buf:
+        features = enroll_faces_from_bytes(buf.read())
+    if not features:
+        return False, "face_not_found"
+    if len(features) > 1:
+        return False, "multiple_faces"
+    db.execute("DELETE FROM face_encodings WHERE student_id = ?", (student_id,))
+    db.execute(
+        """INSERT INTO face_encodings (student_id, encoding, photo_path, created_at)
+           VALUES (?, ?, ?, ?)""",
+        (student_id, features[0], photo, int(time.time())),
+    )
+    db.commit()
+    return True, "ok"
+
+
+@app.get("/student/profile", response_class=HTMLResponse)
+def student_profile_page(request: Request, user: dict = Depends(get_current_user),
+                         db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "student":
+        return RedirectResponse("/login")
+    trained = db.execute(
+        "SELECT COUNT(*) FROM face_encodings WHERE student_id = ?", (user["id"],)
+    ).fetchone()[0]
+    return templates.TemplateResponse(
+        request=request,
+        name="student_profile.html",
+        context={
+            "user": user,
+            "trained_count": trained,
+            "face_ready": face_auth_available(),
+        },
+    )
+
+
+@app.post("/student/profile/photo")
+async def student_profile_photo(photo: UploadFile = File(...),
+                                user: dict = Depends(get_current_user),
+                                db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "student":
+        raise HTTPException(status_code=403)
+    safe = _safe_upload_name(getattr(photo, "filename", ""), "profile",
+                             {".jpg", ".jpeg", ".png", ".webp"})
+    if not safe:
+        return RedirectResponse("/student/profile?error=invalid_photo", status_code=302)
+    content = photo.file.read(8 * 1024 * 1024 + 1)
+    if not content or len(content) > 8 * 1024 * 1024:
+        return RedirectResponse("/student/profile?error=invalid_photo", status_code=302)
+    if face_auth_available() and len(enroll_faces_from_bytes(content)) != 1:
+        # The photo must contain exactly one clear face for camera login.
+        return RedirectResponse("/student/profile?error=no_face", status_code=302)
+
+    path = os.path.join(UPLOAD_PHOTOS, safe)
+    with open(path, "wb") as buf:
+        buf.write(content)
+    old_photo = user["photo_path"]
+    db.execute("UPDATE users SET photo_path = ? WHERE id = ?", (safe, user["id"]))
+    db.execute("DELETE FROM face_encodings WHERE student_id = ?", (user["id"],))
+    db.commit()
+    if old_photo and old_photo != safe and "/" not in old_photo and "\\" not in old_photo:
+        try:
+            os.remove(os.path.join(UPLOAD_PHOTOS, old_photo))
+        except OSError:
+            pass
+    return RedirectResponse("/student/profile?saved=1", status_code=302)
+
+
+@app.get("/teacher/students", response_class=HTMLResponse)
+def teacher_students_page(request: Request, grade: str = "",
+                          user: dict = Depends(get_current_user),
+                          db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        return RedirectResponse("/login")
+    grade = (grade or "").strip().lower()
+    rows = db.execute(
+        """SELECT id, username, grade, name, surname, student_code, photo_path
+           FROM users WHERE role = 'student'
+           ORDER BY grade, name, surname, id"""
+    ).fetchall()
+    students = []
+    for row in rows:
+        item = dict(row)
+        if grade and (item["grade"] or "").lower() != grade:
+            continue
+        item["trained_count"] = db.execute(
+            "SELECT COUNT(*) FROM face_encodings WHERE student_id = ?", (item["id"],)
+        ).fetchone()[0]
+        students.append(item)
+    grades = sorted({(row["grade"] or "") for row in rows if row["grade"]})
+    return templates.TemplateResponse(
+        request=request,
+        name="teacher_students.html",
+        context={
+            "user": user,
+            "students": students,
+            "grades": grades,
+            "selected_grade": grade,
+            "face_ready": face_auth_available(),
+        },
+    )
+
+
+@app.post("/teacher/students/{student_id}/password")
+async def teacher_student_password(student_id: int, request: Request,
+                                   user: dict = Depends(get_current_user),
+                                   db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    if not db.execute("SELECT 1 FROM users WHERE id = ? AND role = 'student'",
+                      (student_id,)).fetchone():
+        raise HTTPException(status_code=404)
+    form = await request.form()
+    new_password = str(form.get("new_password") or "").strip()
+    confirm = str(form.get("confirm_password") or "").strip()
+    if len(new_password) < 4 or new_password != confirm:
+        return RedirectResponse("/teacher/students?error=password", status_code=302)
+    db.execute("UPDATE users SET password = ? WHERE id = ?", (new_password, student_id))
+    db.commit()
+    return RedirectResponse("/teacher/students?updated=password", status_code=302)
+
+
+@app.post("/teacher/students/{student_id}/train-face")
+def teacher_student_train_face(student_id: int, user: dict = Depends(get_current_user),
+                               db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    ok, reason = _train_student_face(db, student_id)
+    query = "?trained=1" if ok else f"?error={reason}"
+    return RedirectResponse("/teacher/students" + query, status_code=302)
+
+
+@app.post("/teacher/students/train-faces")
+def teacher_students_train_all(user: dict = Depends(get_current_user),
+                               db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    ids = [row[0] for row in db.execute("SELECT id FROM users WHERE role = 'student'")]
+    ok = 0
+    for student_id in ids:
+        success, _ = _train_student_face(db, student_id)
+        ok += int(success)
+    return RedirectResponse(
+        f"/teacher/students?trained=all&ok={ok}&failed={len(ids) - ok}", status_code=302
+    )
+
+
+@app.get("/face-login", response_class=HTMLResponse)
+def face_login_page(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="face_login.html",
+        context={"face_ready": face_auth_available()},
+    )
+
+
+@app.post("/login/face")
+async def face_login(image: str = Form(...), db: sqlite3.Connection = Depends(get_db)):
+    """Camera login for students whose face was trained by a teacher."""
+    raw = decode_face_data_url(image)
+    if not raw:
+        return RedirectResponse("/face-login?error=invalid", status_code=302)
+    rows = db.execute(
+        """SELECT fe.student_id, fe.encoding FROM face_encodings fe
+           JOIN users u ON u.id = fe.student_id WHERE u.role = 'student'"""
+    ).fetchall()
+    blobs = [row["encoding"] for row in rows]
+    match = verify_face_image(raw, blobs) if blobs else None
+    if match is None:
+        return RedirectResponse("/face-login?error=nomatch", status_code=302)
+    user_id = rows[match[0]]["student_id"]
+    response = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+    response.set_cookie(key="user_id", value=str(user_id), httponly=True)
+    return response
+
+
 # --- TEACHER DASHBOARD ---
 
 @app.get("/teacher", response_class=HTMLResponse)
@@ -1004,6 +1260,11 @@ def teacher_dashboard(request: Request, user: dict = Depends(get_current_user), 
                   (SELECT COUNT(*) FROM ib_exam_submissions s WHERE s.exam_id = e.id) AS submission_count
            FROM ib_exams e LEFT JOIN lessons l ON l.id = e.lesson_id ORDER BY e.id DESC"""
     ).fetchall()]
+    seven11_exams = [dict(row) for row in c.execute(
+        """SELECT e.*, l.title AS lesson_title,
+                  (SELECT COUNT(*) FROM seven11_submissions s WHERE s.exam_id = e.id) AS submission_count
+           FROM seven11_exams e LEFT JOIN lessons l ON l.id = e.lesson_id ORDER BY e.id DESC"""
+    ).fetchall()]
     # return templates.TemplateResponse( request=request, name="teacher.html")
     return templates.TemplateResponse(
         request=request, 
@@ -1014,6 +1275,7 @@ def teacher_dashboard(request: Request, user: dict = Depends(get_current_user), 
             "published_lessons": published_lessons,
             "quizzes": quizzes,
             "ib_exams": ib_exams,
+            "seven11_exams": seven11_exams,
         }
     )
 
@@ -1148,44 +1410,11 @@ def toggle_quiz(
 
 
 @app.get("/scores", response_class=HTMLResponse)
-def scores_page(request: Request, user: dict = Depends(get_current_user), db: sqlite3.Connection = Depends(get_db)):
+def scores_page(user: dict = Depends(get_current_user)):
+    """Legacy 'Дүн' page — merged into the single term-grade page."""
     if not user or user["role"] != "teacher":
         return RedirectResponse("/login")
-    c = db.cursor()
-    c.execute(
-        """
-        SELECT s.id, s.total_score, s.evaluation_json, s.responses_json,
-               q.title as quiz_title, q.id as quiz_id,
-               u.id as student_id, u.username, u.name, u.surname, u.grade, u.student_code, u.email, u.photo_path
-        FROM submissions s
-        JOIN quizzes q ON s.quiz_id = q.id
-        JOIN users u ON s.student_id = u.id
-        WHERE u.role = 'student'
-        ORDER BY u.grade, u.surname, u.name, s.id DESC
-        """
-    )
-    rows = []
-    for r in c.fetchall():
-        d = dict(r)
-        try:
-            d["evaluation"] = json.loads(d["evaluation_json"]) if d["evaluation_json"] else {}
-        except Exception:
-            d["evaluation"] = {}
-        d["score_100"] = ib_to_100(d["total_score"])
-        rows.append(d)
-    c.execute(
-        """
-        SELECT id, username, name, surname, grade, student_code, email, gender, phone, instagram, photo_path
-        FROM users WHERE role = 'student'
-        ORDER BY grade, surname, name
-        """
-    )
-    students = [dict(r) for r in c.fetchall()]
-    return templates.TemplateResponse(
-        request=request,
-        name="scores.html",
-        context={"user": user, "rows": rows, "students": students},
-    )
+    return RedirectResponse("/teacher/term-grades", status_code=status.HTTP_302_FOUND)
 
 
 @app.post("/teacher/students/{student_id}/edit")
@@ -1199,7 +1428,7 @@ async def teacher_student_edit(student_id: int, request: Request,
     form = await request.form()
     grade = str(form.get("grade") or "").strip().lower()
     if not parse_grade(grade):
-        return RedirectResponse("/scores?error=invalid_grade", status_code=status.HTTP_302_FOUND)
+        return RedirectResponse("/teacher/term-grades?error=invalid_grade", status_code=status.HTTP_302_FOUND)
     values = {
         "username": str(form.get("username") or "").strip(),
         "student_code": str(form.get("student_code") or "").strip(),
@@ -1214,7 +1443,7 @@ async def teacher_student_edit(student_id: int, request: Request,
     required = [values["username"], values["student_code"], values["name"], values["surname"],
                 values["grade"], values["email"], values["gender"], values["phone"]]
     if not all(required):
-        return RedirectResponse("/scores?error=missing_fields", status_code=status.HTTP_302_FOUND)
+        return RedirectResponse("/teacher/term-grades?error=missing_fields", status_code=status.HTTP_302_FOUND)
     password = str(form.get("password") or "").strip()
     assignments = ", ".join(f"{key} = ?" for key in values)
     params = [*values.values()]
@@ -1226,8 +1455,8 @@ async def teacher_student_edit(student_id: int, request: Request,
         db.execute(f"UPDATE users SET {assignments} WHERE id = ?", params)
         db.commit()
     except sqlite3.IntegrityError:
-        return RedirectResponse("/scores?error=exists", status_code=status.HTTP_302_FOUND)
-    return RedirectResponse("/scores?updated=1", status_code=status.HTTP_302_FOUND)
+        return RedirectResponse("/teacher/term-grades?error=exists", status_code=status.HTTP_302_FOUND)
+    return RedirectResponse("/teacher/term-grades?updated=1", status_code=status.HTTP_302_FOUND)
 
 
 @app.post("/teacher/submissions/{submission_id}/edit")
@@ -1240,7 +1469,7 @@ def teacher_submission_edit(
     db.execute("UPDATE submissions SET total_score = ? WHERE id = ?",
                (_parse_int(total_score, 0, 0, 8), submission_id))
     db.commit()
-    return RedirectResponse("/scores?updated=1", status_code=status.HTTP_302_FOUND)
+    return RedirectResponse("/teacher/term-grades?updated=1", status_code=status.HTTP_302_FOUND)
 
 
 # --- HOMEWORK HELPERS ---
@@ -2075,9 +2304,11 @@ def teacher_discipline_page(
     c = db.cursor()
     c.execute(
         """
-        SELECT dr.*, u.name, u.surname, u.username
+        SELECT dr.*, u.name, u.surname, u.username,
+               t.name AS teacher_name, t.surname AS teacher_surname
         FROM discipline_records dr
         JOIN users u ON u.id = dr.student_id
+        LEFT JOIN users t ON t.id = dr.created_by
         WHERE dr.grade = ?
         ORDER BY dr.date DESC, dr.id DESC
         LIMIT 60
@@ -2095,6 +2326,7 @@ def teacher_discipline_page(
             "selected_date": selected_date,
             "students": students,
             "recent": recent,
+            "periods": list(range(1, 9)),
         },
     )
 
@@ -2116,9 +2348,18 @@ async def teacher_discipline_save(
         student_id = 0
     delta = _clamp_delta(form.get("score_delta"), -100, 100)
     note = str(form.get("note") or "").strip()
+    period = _parse_int(form.get("period"), 0, 0, 8)
+    photo_upload = form.get("photo")
+    has_photo = _is_upload(photo_upload) and bool(getattr(photo_upload, "filename", ""))
     if not grade or not selected_date or not student_id or delta == 0:
         return RedirectResponse(
             f"/teacher/discipline?grade={grade}&date={selected_date or _today_str()}&error=invalid",
+            status_code=status.HTTP_302_FOUND,
+        )
+    # A penalty comes off Criterion D, so it always needs a written reason and a photo.
+    if delta < 0 and (not note or not has_photo):
+        return RedirectResponse(
+            f"/teacher/discipline?grade={grade}&date={selected_date}&error=evidence",
             status_code=status.HTTP_302_FOUND,
         )
     c = db.cursor()
@@ -2133,12 +2374,12 @@ async def teacher_discipline_save(
         )
     if not note:
         note = "Хичээлд идэвхтэй оролцсон" if delta > 0 else "Сахилгын зөрчил"
-    photo_path = _save_discipline_photo(form.get("photo"))
+    photo_path = _save_discipline_photo(photo_upload)
     c.execute(
         """INSERT INTO discipline_records
-           (student_id, grade, date, note, score_delta, source, created_by, created_at, photo_path)
-           VALUES (?, ?, ?, ?, ?, 'manual', ?, ?, ?)""",
-        (student_id, grade, selected_date, note, delta, user["id"], int(time.time()), photo_path),
+           (student_id, grade, date, note, score_delta, source, created_by, created_at, photo_path, period)
+           VALUES (?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?)""",
+        (student_id, grade, selected_date, note, delta, user["id"], int(time.time()), photo_path, period or None),
     )
     db.commit()
     return RedirectResponse(
@@ -2159,28 +2400,31 @@ async def teacher_discipline_edit(
     form = await request.form()
     grade = str(form.get("grade") or "")
     date = str(form.get("date") or "")
-    note = str(form.get("note") or "")
+    note = str(form.get("note") or "").strip()
     score_delta = form.get("score_delta")
     delta = _clamp_delta(score_delta, -100, 100)
-    if delta == 0 or not (note or "").strip():
+    period = _parse_int(form.get("period"), 0, 0, 8)
+    if delta == 0 or not note:
         return RedirectResponse(
             f"/teacher/discipline?grade={grade}&date={date}&error=invalid",
             status_code=status.HTTP_302_FOUND,
         )
     row = db.execute("SELECT photo_path FROM discipline_records WHERE id = ?", (record_id,)).fetchone()
-    new_photo = _save_discipline_photo(form.get("photo"))
+    upload = form.get("photo")
+    has_upload = _is_upload(upload) and bool(getattr(upload, "filename", ""))
+    if delta < 0 and not ((row and row["photo_path"]) or has_upload):
+        return RedirectResponse(
+            f"/teacher/discipline?grade={grade}&date={date}&error=evidence",
+            status_code=status.HTTP_302_FOUND,
+        )
+    new_photo = _save_discipline_photo(upload)
     if new_photo and row and row["photo_path"]:
         _remove_discipline_photo(row["photo_path"])
-    if new_photo:
-        db.execute(
-            "UPDATE discipline_records SET note = ?, score_delta = ?, photo_path = ? WHERE id = ?",
-            ((note or "").strip(), delta, new_photo, record_id),
-        )
-    else:
-        db.execute(
-            "UPDATE discipline_records SET note = ?, score_delta = ? WHERE id = ?",
-            ((note or "").strip(), delta, record_id),
-        )
+    photo_path = new_photo or (row["photo_path"] if row else None)
+    db.execute(
+        "UPDATE discipline_records SET note = ?, score_delta = ?, photo_path = ?, period = ? WHERE id = ?",
+        (note, delta, photo_path, period or None, record_id),
+    )
     db.commit()
     return RedirectResponse(
         f"/teacher/discipline?grade={grade}&date={date}&saved=1",
@@ -2213,41 +2457,11 @@ def teacher_discipline_delete(
 
 
 @app.get("/teacher/scoring", response_class=HTMLResponse)
-def teacher_scoring_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    db: sqlite3.Connection = Depends(get_db),
-):
+def teacher_scoring_page(user: dict = Depends(get_current_user)):
+    """Legacy 'Оноо' page — merged into the single term-grade page."""
     if not user or user["role"] != "teacher":
         return RedirectResponse("/login")
-    grades = _grades_with_students(db)
-    grade = _resolve_grade(db, request.query_params.get("grade"))
-    c = db.cursor()
-    c.execute(
-        """
-        SELECT u.id, u.name, u.surname, u.username, u.grade, u.photo_path,
-          COALESCE((SELECT SUM(hs.score) FROM homework_submissions hs
-                    WHERE hs.student_id = u.id AND hs.status = 'done'), 0) AS homework_total,
-          COALESCE((SELECT SUM(ar.score) FROM attendance_records ar
-                    WHERE ar.student_id = u.id), 0) AS attendance_total,
-          COALESCE((SELECT SUM(dr.score_delta) FROM discipline_records dr
-                    WHERE dr.student_id = u.id), 0) AS discipline_total
-        FROM users u
-        WHERE u.role = 'student' AND u.grade = ?
-        ORDER BY u.surname, u.name
-        """,
-        (grade,),
-    )
-    rows = []
-    for row in c.fetchall():
-        item = dict(row)
-        item["total"] = int(item["homework_total"]) + int(item["attendance_total"]) + int(item["discipline_total"])
-        rows.append(item)
-    return templates.TemplateResponse(
-        request=request,
-        name="teacher_scoring.html",
-        context={"user": user, "grades": grades, "grade": grade, "rows": rows},
-    )
+    return RedirectResponse("/teacher/term-grades", status_code=status.HTTP_302_FOUND)
 
 
 # --- STUDENT DASHBOARD & ASSESSMENT ---
@@ -2292,6 +2506,17 @@ def student_dashboard(request: Request, user: dict = Depends(get_current_user), 
     ).fetchall()
     ib_exams = [dict(row) for row in ib_exam_rows
                 if not row["lesson_id"] or row["lesson_id"] in visible_ids]
+    seven11_rows = c.execute(
+        """SELECT e.*, s.id AS submission_id, s.status AS submission_status,
+                  s.total_score, s.ib_score, s.best_accuracy
+           FROM seven11_exams e
+           LEFT JOIN seven11_submissions s ON s.exam_id = e.id AND s.student_id = ?
+           WHERE e.is_active = 1 AND (e.grade IS NULL OR e.grade = '' OR lower(e.grade) = lower(?))
+           ORDER BY e.id DESC""",
+        (user["id"], user["grade"] or ""),
+    ).fetchall()
+    seven11_exams = [dict(row) for row in seven11_rows
+                     if not row["lesson_id"] or row["lesson_id"] in visible_ids]
     score_summary = _student_score_summary(db, user["id"])
     c.execute(
         "SELECT * FROM attendance_records WHERE student_id = ? ORDER BY date DESC, id DESC LIMIT 5",
@@ -2313,6 +2538,7 @@ def student_dashboard(request: Request, user: dict = Depends(get_current_user), 
             "quizzes": quizzes,
             "homeworks": homeworks,
             "ib_exams": ib_exams,
+            "seven11_exams": seven11_exams,
             "score_summary": score_summary,
             "recent_attendance": recent_attendance,
             "recent_discipline": recent_discipline,
@@ -2631,6 +2857,7 @@ def _ib_exam_form_values(form):
         "time_limit_minutes": _parse_int(form.get("time_limit_minutes"), 30, 1, 600),
         "dictation_text": str(form.get("dictation_text") or "").strip() or None,
         "translation_check": 1 if enabled("translation_check") else 0,
+        "b_no_paste": 1 if enabled("b_no_paste") else 0,
         "image": form.get("prompt_image"),
     }
 
@@ -2645,6 +2872,7 @@ def _finalize_ib_exam(db: sqlite3.Connection, submission_id: int, exam, answers:
     result = score_ib_exam(
         sources_text=str(answers.get("sources") or ""),
         creative_files=files,
+        creative_text=str(answers.get("creative_text") or ""),
         english_text=str(answers.get("english_source") or ""),
         mongolian_text=str(answers.get("mongolian_translation") or ""),
         typed_text=str(answers.get("typed_text") or ""),
@@ -2709,12 +2937,13 @@ async def teacher_ib_exam_create(request: Request, user: dict = Depends(get_curr
     db.execute(
         """INSERT INTO ib_exams
            (title, description, grade, lesson_id, prompt_image_path, dictation_text,
-            time_limit_minutes, translation_check, is_active, created_by, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
+            time_limit_minutes, translation_check, b_no_paste,
+            is_active, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
         (
             values["title"], values["description"], values["grade"], values["lesson_id"],
             saved[0] if saved else None, values["dictation_text"],
-            values["time_limit_minutes"], values["translation_check"],
+            values["time_limit_minutes"], values["translation_check"], values["b_no_paste"],
             user["id"], now, now,
         ),
     )
@@ -2744,12 +2973,13 @@ async def teacher_ib_exam_edit(exam_id: int, request: Request,
     db.execute(
         """UPDATE ib_exams
            SET title = ?, description = ?, grade = ?, lesson_id = ?, prompt_image_path = ?,
-               dictation_text = ?, time_limit_minutes = ?, translation_check = ?, updated_at = ?
+               dictation_text = ?, time_limit_minutes = ?, translation_check = ?,
+               b_no_paste = ?, updated_at = ?
            WHERE id = ?""",
         (
             values["title"], values["description"], values["grade"], values["lesson_id"],
             image_path, values["dictation_text"], values["time_limit_minutes"],
-            values["translation_check"], int(time.time()), exam_id,
+            values["translation_check"], values["b_no_paste"], int(time.time()), exam_id,
         ),
     )
     db.commit()
@@ -2767,6 +2997,23 @@ def teacher_ib_exam_toggle(exam_id: int, user: dict = Depends(get_current_user),
     db.execute("UPDATE ib_exams SET is_active = ? WHERE id = ?", (0 if exam["is_active"] else 1, exam_id))
     db.commit()
     return RedirectResponse("/teacher/ib-exam", status_code=status.HTTP_302_FOUND)
+
+
+@app.post("/teacher/ib-exam/{exam_id}/toggle-b-paste")
+def teacher_ib_exam_toggle_b_paste(exam_id: int, user: dict = Depends(get_current_user),
+                                   db: sqlite3.Connection = Depends(get_db)):
+    """Switch Criterion B between free paste and type-only mode."""
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    exam = db.execute("SELECT b_no_paste FROM ib_exams WHERE id = ?", (exam_id,)).fetchone()
+    if not exam:
+        raise HTTPException(status_code=404)
+    db.execute(
+        "UPDATE ib_exams SET b_no_paste = ?, updated_at = ? WHERE id = ?",
+        (0 if exam["b_no_paste"] else 1, int(time.time()), exam_id),
+    )
+    db.commit()
+    return RedirectResponse(f"/teacher/ib-exam/{exam_id}", status_code=status.HTTP_302_FOUND)
 
 
 @app.get("/teacher/ib-exam/{exam_id}", response_class=HTMLResponse)
@@ -2961,6 +3208,7 @@ async def student_ib_exam_submit(exam_id: int, request: Request,
 
     answers = {
         "sources": str(form.get("sources") or "")[:12000],
+        "creative_text": str(form.get("creative_text") or "")[:12000],
         "english_source": str(form.get("english_source") or "")[:12000],
         "mongolian_translation": str(form.get("mongolian_translation") or "")[:12000],
         "typed_text": str(form.get("typed_text") or "")[:12000],
@@ -3447,6 +3695,37 @@ def teacher_timetable_page(
     grid = {}
     for slot in slots:
         grid.setdefault((slot["weekday"], slot["period"]), []).append(dict(slot))
+
+    # Deduction evidence on the calendar: who lost points, who deducted them, why and the photo.
+    term = db.execute("SELECT start_date, end_date FROM academic_terms WHERE id = ?", (selected_term,)).fetchone()
+    term_start = (term["start_date"] if term else "") or "0000-01-01"
+    term_end = (term["end_date"] if term else "") or "9999-12-31"
+    grade_name = _grade_name(db, selected_grade)
+    deduction_rows = db.execute(
+        """SELECT dr.*, u.name AS student_name, u.surname AS student_surname,
+                  t.name AS teacher_name, t.surname AS teacher_surname
+           FROM discipline_records dr
+           JOIN users u ON u.id = dr.student_id
+           LEFT JOIN users t ON t.id = dr.created_by
+           WHERE lower(COALESCE(dr.grade, '')) = lower(?)
+             AND dr.date >= ? AND dr.date <= ?
+             AND dr.score_delta < 0 AND COALESCE(dr.source, '') != 'attendance'
+           ORDER BY dr.date, dr.id""",
+        (grade_name, term_start, term_end),
+    ).fetchall()
+    deductions = []
+    deduction_grid = {}
+    for row in deduction_rows:
+        day = _parse_date(row["date"])
+        if not day:
+            continue
+        item = dict(row)
+        item["weekday"] = day.weekday()
+        item["period"] = int(row["period"] or 0)
+        item["amount"] = abs(int(row["score_delta"] or 0))
+        deductions.append(item)
+        deduction_grid.setdefault((item["weekday"], item["period"]), []).append(item)
+
     lessons = [dict(r) for r in db.execute("""SELECT DISTINCT l.id, l.title FROM lessons l
         JOIN lesson_grades lg ON lg.lesson_id = l.id WHERE lg.grade_id = ? ORDER BY l.title""",
         (selected_grade,)).fetchall()]
@@ -3459,6 +3738,8 @@ def teacher_timetable_page(
             ).fetchall()],
             "selected_term": selected_term, "selected_grade": selected_grade,
             "weekdays": WEEKDAY_NAMES, "periods": list(range(1, 9)), "grid": grid,
+            "deduction_grid": deduction_grid, "deductions": deductions,
+            "deduction_total": sum(item["amount"] for item in deductions),
         },
     )
 
@@ -4274,7 +4555,8 @@ def teacher_term_grades_page(
         context={
             "user": user, "terms": terms, "grades": grades, "lessons": lessons,
             "selected_term": selected_term, "selected_grade": selected_grade,
-            "selected_lesson": selected_lesson, "rows": rows, "weights": TERM_WEIGHTS,
+            "selected_lesson": selected_lesson, "rows": rows,
+            "criteria_letters": CRITERION_LETTERS, "ib_exam_max": IB_EXAM_MAX_TOTAL,
         },
     )
 
@@ -4347,8 +4629,10 @@ def student_term_grades_page(request: Request, term_id: Optional[int] = None,
 # --- CSV EXPORT / IMPORT: SUragchid, dun ---
 
 CSV_HEADERS = {
-    "students": ["student_code", "username", "name", "surname", "grade", "email",
-                 "gender", "phone", "instagram", "password"],
+    # Сургуулийн students_and_parents.csv загвар. Хуучин student_code/username/grade
+    # гарчгийг импорт тасралтгүй дэмжинэ (доор teacher_data_transfer_import-д үзнэ үү).
+    "students": ["Student ID", "First Name", "Last Name", "E-mail Address",
+                 "Year Group", "Gender", "Mobile Phone", "Phone Number"],
     "quiz_scores": ["student_code", "quiz_title", "total_score"],
     "term_grades": ["student_code", "term_name", "school_year", "lesson_title",
                     "final_100", "ib_score", "note"],
@@ -4356,10 +4640,10 @@ CSV_HEADERS = {
 
 CSV_SAMPLES = {
     "students": [
-        ["20260001", "20260001", "Болд", "Бат", "10a", "bold@example.com", "эрэгтэй",
-         "99112233", "bold_ib", "student123"],
-        ["20260002", "20260002", "Цэрэн", "Дорж", "10a", "tserэн@example.com", "эмэгтэй",
-         "99887766", "", "student123"],
+        ["12b-5", "А.Гоосэцэн", "овог", "a.gootsetsen2027@shildeg.edu.mn", "2026-12b",
+         "", "", ""],
+        ["10a-3", "Б.Марал", "Баярмагнай", "b.maral2027@shildeg.edu.mn", "2026-10a",
+         "Female", "99112233", ""],
     ],
     "quiz_scores": [
         ["20260001", "Математик — 1-р шалгалт", "7"],
@@ -4422,11 +4706,17 @@ def teacher_data_transfer_export(kind: str, user: dict = Depends(get_current_use
         raise HTTPException(status_code=404)
     rows = [CSV_HEADERS[kind]]
     if kind == "students":
+        _, start_year = _default_school_year()
         for r in db.execute(
-            """SELECT student_code, username, name, surname, grade, email, gender, phone, instagram
+            """SELECT student_code, name, surname, email, grade, gender, phone
                FROM users WHERE role = 'student' ORDER BY grade, surname, name, id"""
         ).fetchall():
-            rows.append([r[key] or "" for key in CSV_HEADERS[kind][:-1]] + [""])
+            grade = (r["grade"] or "").strip().lower()
+            year_group = f"{start_year}-{grade}" if parse_grade(grade) else ""
+            rows.append([
+                r["student_code"] or "", r["name"] or "", r["surname"] or "",
+                r["email"] or "", year_group, r["gender"] or "", r["phone"] or "", "",
+            ])
     elif kind == "quiz_scores":
         for r in db.execute(
             """SELECT u.student_code, q.title as quiz_title, s.total_score
@@ -4471,32 +4761,63 @@ async def teacher_data_transfer_import(kind: str, request: Request,
     errors: list[str] = []
 
     if kind == "students":
-        for index, row in enumerate(rows, start=2):
-            code = row.get("student_code", "").strip()
-            username = row.get("username", "").strip() or code
-            grade = row.get("grade", "").strip().lower()
-            email = row.get("email", "").strip().lower()
-            if not code or not username or not parse_grade(grade) or not email:
-                errors.append(f"Мөр {index}: код, нэвтрэх нэр, анги эсвэл имэйл буруу.")
-                skipped += 1
-                continue
-            password = (row.get("password") or "").strip()
-            values = (
-                username, password, grade,
-                row.get("name", "").strip(), row.get("surname", "").strip(), code, email,
-                row.get("gender", "").strip(), row.get("phone", "").strip(),
-                row.get("instagram", "").strip() or None,
-            )
+        for index, raw_row in enumerate(rows, start=2):
+            row = _csv_row_lower(raw_row)
+            # Сургуулийн students_and_parents.csv: Student ID + Year Group гарчгаар танина.
+            school_format = "student id" in row and "year group" in row
+            if school_format:
+                code = row.get("student id", "").strip()
+                username = code  # register() болон хуучин импортын ёсоор код = нэвтрэх нэр
+                grade = _school_csv_grade(row.get("year group", ""))
+                name = (row.get("first name") or row.get("preferred name") or "").strip()
+                surname = (row.get("last name") or "").strip()
+                email = (row.get("e-mail address") or row.get("email") or "").strip().lower()
+                gender = _csv_gender(row.get("gender", ""))
+                phone = (row.get("mobile phone") or row.get("phone number") or "").strip()
+                instagram = None
+                password = (row.get("password") or "").strip()
+                # Year Group л ангийг тогтооно. Grade багана / Student ID префикс зөрвөл тоохгүй.
+                if not code or not grade or not email:
+                    errors.append(f"Мөр {index}: Student ID, Year Group эсвэл имэйл буруу.")
+                    skipped += 1
+                    continue
+            else:
+                # Хуучин загвар: student_code, username, grade, ...
+                code = row.get("student_code", "").strip()
+                username = row.get("username", "").strip() or code
+                grade = row.get("grade", "").strip().lower()
+                name = row.get("name", "").strip()
+                surname = row.get("surname", "").strip()
+                email = row.get("email", "").strip().lower()
+                gender = row.get("gender", "").strip()
+                phone = row.get("phone", "").strip()
+                instagram = row.get("instagram", "").strip() or None
+                password = (row.get("password") or "").strip()
+                if not code or not username or not parse_grade(grade) or not email:
+                    errors.append(f"Мөр {index}: код, нэвтрэх нэр, анги эсвэл имэйл буруу.")
+                    skipped += 1
+                    continue
+
             existing = db.execute(
-                "SELECT id FROM users WHERE student_code = ? OR username = ?", (code, username)
+                """SELECT id, name, surname, email, gender, phone, instagram
+                   FROM users WHERE student_code = ? OR username = ?""",
+                (code, username),
             ).fetchone()
+            if school_format and existing:
+                # Сурагчийн бусад мэдээлэл хоосон байвал хуучнаар үлдээнэ.
+                name = name or existing["name"] or ""
+                surname = surname or existing["surname"] or ""
+                gender = gender or existing["gender"] or ""
+                phone = phone or existing["phone"] or ""
+                instagram = existing["instagram"]
+            values = (username, grade, name, surname, code, email, gender, phone, instagram)
             try:
                 if existing:
                     db.execute(
                         """UPDATE users SET username = ?, grade = ?, name = ?, surname = ?, student_code = ?,
                            email = ?, gender = ?, phone = ?, instagram = ?
                            WHERE id = ?""",
-                        (values[0], *values[2:], existing["id"]),
+                        (*values, existing["id"]),
                     )
                     if password:
                         db.execute("UPDATE users SET password = ? WHERE id = ?", (password, existing["id"]))
@@ -4506,7 +4827,7 @@ async def teacher_data_transfer_import(kind: str, request: Request,
                            (username, password, role, grade, name, surname, student_code, email,
                             gender, phone, instagram)
                            VALUES (?, ?, 'student', ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (values[0], password or "student123", *values[2:]),
+                        (username, password or "student123", *values[1:]),
                     )
                 imported += 1
             except sqlite3.IntegrityError as exc:
@@ -4598,3 +4919,403 @@ async def teacher_data_transfer_import(kind: str, request: Request,
         "kind": CSV_LABELS[kind], "imported": imported, "skipped": skipped, "errors": errors[:20],
     }
     return _transfer_page(request, user, db, result=result)
+
+
+# --- SEVEN11 БОРЛУУЛАЛТЫН ӨГӨГДЛИЙН ШИНЖИЛГЭЭ ШАЛГАЛТ ---
+# А: дүгнэлт (хамгийн их/бага ашигтай компани, бараа, сар)
+# B: эх сурвалж ашиглалт (CSV, sample script таталт)
+# C: тооцооллын нарийвчлал (ширхэг, орлого, татвар)
+# D: алдаа засах чадвар — хамгийн сайн оролдлогын зөв хувь (IB 1-7)
+
+
+def _seven11_exam(db: sqlite3.Connection, exam_id: int):
+    exam = db.execute("SELECT * FROM seven11_exams WHERE id = ?", (exam_id,)).fetchone()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Шалгалт олдсонгүй")
+    return exam
+
+
+def _seven11_visible(exam, user) -> bool:
+    return not exam["grade"] or (exam["grade"] or "").lower() == (user["grade"] or "").lower()
+
+
+def _seven11_submission(db: sqlite3.Connection, exam_id: int, student_id: int):
+    return db.execute(
+        "SELECT * FROM seven11_submissions WHERE exam_id = ? AND student_id = ?",
+        (exam_id, student_id),
+    ).fetchone()
+
+
+def _seven11_specs(exam) -> list[dict]:
+    return field_specs(_load_json_object(exam["correct_json"]))
+
+
+def _seven11_public_specs(specs: list[dict]) -> list[dict]:
+    """Strip embedded correct values before sending specs to a student."""
+    return [{key: value for key, value in spec.items() if key != "correct"} for spec in specs]
+
+
+def _seven11_labels(specs: list[dict]) -> dict[str, str]:
+    return {spec["key"]: spec["label"] for spec in specs}
+
+
+def _seven11_mark_download(db: sqlite3.Connection, exam_id: int, user, resource: str):
+    if not user or user["role"] != "student":
+        return
+    sub = _seven11_submission(db, exam_id, user["id"])
+    if not sub:
+        return
+    downloads = _load_json_object(sub["downloads_json"])
+    downloads[resource] = True
+    db.execute(
+        "UPDATE seven11_submissions SET downloads_json = ? WHERE id = ?",
+        (json.dumps(downloads), sub["id"]),
+    )
+    db.commit()
+
+
+def _seven11_finalize(db: sqlite3.Connection, exam, sub, answers: dict,
+                      final_score: dict, best_accuracy: int) -> dict:
+    downloads = _load_json_object(sub["downloads_json"])
+    attempts_made = len(json.loads(sub["attempts_json"] or "[]"))
+    result = criteria_from(final_score, best_accuracy, downloads,
+                           bool(exam["allow_script"]), attempts_made=attempts_made)
+    now = int(time.time())
+    db.execute(
+        """UPDATE seven11_submissions
+           SET status = 'graded', answers_json = ?, criteria_json = ?, total_score = ?,
+               ib_score = ?, feedback_json = ?, best_accuracy = ?,
+               submitted_at = COALESCE(submitted_at, ?), graded_at = ?
+           WHERE id = ?""",
+        (json.dumps(answers), json.dumps(result["criteria"]), result["total_score"],
+         result["ib_score"], json.dumps(result), best_accuracy, now, now, sub["id"]),
+    )
+    db.commit()
+    return result
+
+
+@app.get("/teacher/seven11", response_class=HTMLResponse)
+def teacher_seven11_page(request: Request, user: dict = Depends(get_current_user),
+                         db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        return RedirectResponse("/login")
+    exams = [dict(row) for row in db.execute(
+        """SELECT e.*, l.title AS lesson_title,
+                  (SELECT COUNT(*) FROM seven11_submissions s WHERE s.exam_id = e.id) AS submission_count
+           FROM seven11_exams e LEFT JOIN lessons l ON l.id = e.lesson_id ORDER BY e.id DESC"""
+    ).fetchall()]
+    lessons = [dict(row) for row in db.execute("SELECT id, title FROM lessons ORDER BY id DESC").fetchall()]
+    return templates.TemplateResponse(
+        request=request, name="teacher_seven11.html",
+        context={"user": user, "exams": exams, "lessons": lessons,
+                 "defaults": normalize_params({}), "grade_options": GRADE_OPTIONS},
+    )
+
+
+@app.post("/teacher/seven11")
+async def teacher_seven11_create(request: Request, user: dict = Depends(get_current_user),
+                                 db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    form = await request.form()
+    title = str(form.get("title") or "").strip()
+    if not title:
+        return RedirectResponse("/teacher/seven11?error=missing_title", status_code=status.HTTP_302_FOUND)
+    params = normalize_params(form)
+    now = int(time.time())
+    cursor = db.execute(
+        """INSERT INTO seven11_exams
+           (title, description, grade, lesson_id, branch_count, company_count,
+            product_count, row_count, price_min, price_max, tax_rate, mistakes_allowed,
+            time_limit_minutes, allow_script, is_active, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
+        (title, str(form.get("description") or "").strip(),
+         str(form.get("grade") or "").strip() or None,
+         _parse_int(form.get("lesson_id"), 0) or None,
+         params["branch_count"], params["company_count"], params["product_count"],
+         params["row_count"], params["price_min"], params["price_max"], params["tax_rate"],
+         params["mistakes_allowed"], params["time_limit_minutes"],
+         1 if str(form.get("allow_script") or "").lower() in ("1", "on", "true", "yes") else 0,
+         user["id"], now, now),
+    )
+    exam_id = cursor.lastrowid
+    generated = generate_exam_data(params, exam_id)
+    csv_name = f"seven11_{exam_id}_{uuid.uuid4().hex}.csv"
+    with open(os.path.join(UPLOAD_SEVEN11, csv_name), "w", encoding="utf-8", newline="") as handle:
+        handle.write(generated["csv_text"])
+    db.execute(
+        "UPDATE seven11_exams SET csv_path = ?, correct_json = ? WHERE id = ?",
+        (csv_name, json.dumps(generated["correct"]), exam_id),
+    )
+    db.commit()
+    return RedirectResponse(f"/teacher/seven11/{exam_id}?created=1", status_code=status.HTTP_302_FOUND)
+
+
+@app.post("/teacher/seven11/{exam_id}/edit")
+async def teacher_seven11_edit(exam_id: int, request: Request,
+                               user: dict = Depends(get_current_user),
+                               db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    _seven11_exam(db, exam_id)
+    form = await request.form()
+    title = str(form.get("title") or "").strip()
+    if not title:
+        return RedirectResponse(f"/teacher/seven11/{exam_id}?error=missing_title",
+                                status_code=status.HTTP_302_FOUND)
+    params = normalize_params({
+        "mistakes_allowed": form.get("mistakes_allowed"),
+        "time_limit_minutes": form.get("time_limit_minutes"),
+    })
+    db.execute(
+        """UPDATE seven11_exams
+           SET title = ?, description = ?, grade = ?, lesson_id = ?,
+               mistakes_allowed = ?, time_limit_minutes = ?, updated_at = ?
+           WHERE id = ?""",
+        (title, str(form.get("description") or "").strip(),
+         str(form.get("grade") or "").strip() or None,
+         _parse_int(form.get("lesson_id"), 0) or None,
+         params["mistakes_allowed"], params["time_limit_minutes"], int(time.time()), exam_id),
+    )
+    db.commit()
+    return RedirectResponse(f"/teacher/seven11/{exam_id}?updated=1", status_code=status.HTTP_302_FOUND)
+
+
+@app.post("/teacher/seven11/{exam_id}/toggle-script")
+def teacher_seven11_toggle_script(exam_id: int, user: dict = Depends(get_current_user),
+                                  db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    exam = _seven11_exam(db, exam_id)
+    db.execute(
+        "UPDATE seven11_exams SET allow_script = ?, updated_at = ? WHERE id = ?",
+        (0 if exam["allow_script"] else 1, int(time.time()), exam_id),
+    )
+    db.commit()
+    return RedirectResponse(f"/teacher/seven11/{exam_id}", status_code=status.HTTP_302_FOUND)
+
+
+@app.post("/teacher/seven11/{exam_id}/toggle-active")
+def teacher_seven11_toggle_active(exam_id: int, user: dict = Depends(get_current_user),
+                                  db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    exam = _seven11_exam(db, exam_id)
+    db.execute(
+        "UPDATE seven11_exams SET is_active = ?, updated_at = ? WHERE id = ?",
+        (0 if exam["is_active"] else 1, int(time.time()), exam_id),
+    )
+    db.commit()
+    return RedirectResponse("/teacher/seven11", status_code=status.HTTP_302_FOUND)
+
+
+@app.get("/teacher/seven11/{exam_id}", response_class=HTMLResponse)
+def teacher_seven11_detail(exam_id: int, request: Request,
+                           user: dict = Depends(get_current_user),
+                           db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "teacher":
+        return RedirectResponse("/login")
+    exam = dict(_seven11_exam(db, exam_id))
+    correct = _load_json_object(exam["correct_json"])
+    submissions = [dict(row) for row in db.execute(
+        """SELECT s.*, u.name, u.surname, u.username
+           FROM seven11_submissions s JOIN users u ON u.id = s.student_id
+           WHERE s.exam_id = ? ORDER BY s.id DESC""", (exam_id,)
+    ).fetchall()]
+    lessons = [dict(row) for row in db.execute("SELECT id, title FROM lessons ORDER BY id DESC").fetchall()]
+    return templates.TemplateResponse(
+        request=request, name="teacher_seven11_detail.html",
+        context={"user": user, "exam": exam, "correct": correct,
+                 "specs": field_specs(correct), "submissions": submissions,
+                 "lessons": lessons, "grade_options": GRADE_OPTIONS},
+    )
+
+
+@app.get("/seven11/{exam_id}/download/csv")
+def seven11_download_csv(exam_id: int, user: dict = Depends(get_current_user),
+                         db: sqlite3.Connection = Depends(get_db)):
+    if not user:
+        raise HTTPException(status_code=403)
+    exam = _seven11_exam(db, exam_id)
+    if user["role"] == "student" and not _seven11_visible(exam, user):
+        raise HTTPException(status_code=404)
+    path = os.path.join(UPLOAD_SEVEN11, os.path.basename(exam["csv_path"] or ""))
+    if not exam["csv_path"] or not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="Өгөгдлийн файл олдсонгүй")
+    _seven11_mark_download(db, exam_id, user, "csv")
+    return FileResponse(path, media_type="text/csv; charset=utf-8",
+                        filename="seven11_sales.csv")
+
+
+@app.get("/seven11/{exam_id}/download/script")
+def seven11_download_script(exam_id: int, user: dict = Depends(get_current_user),
+                            db: sqlite3.Connection = Depends(get_db)):
+    if not user:
+        raise HTTPException(status_code=403)
+    exam = _seven11_exam(db, exam_id)
+    if user["role"] == "student" and not _seven11_visible(exam, user):
+        raise HTTPException(status_code=404)
+    if user["role"] == "student" and not exam["allow_script"]:
+        raise HTTPException(status_code=403, detail="Багш скриптийн таталтыг хаасан")
+    correct = _load_json_object(exam["correct_json"])
+    script = build_sample_script(correct)
+    _seven11_mark_download(db, exam_id, user, "script")
+    return Response(
+        content=script.encode("utf-8"),
+        media_type="text/x-python; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="calculate_sample.py"'},
+    )
+
+
+@app.get("/student/seven11", response_class=HTMLResponse)
+def student_seven11_page(request: Request, user: dict = Depends(get_current_user),
+                         db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "student":
+        return RedirectResponse("/login")
+    visible_ids = {row["id"] for row in _visible_lessons_for_student(db, user["grade"] or "")}
+    rows = db.execute(
+        """SELECT e.*, s.id AS submission_id, s.status AS submission_status,
+                  s.total_score, s.ib_score, s.best_accuracy, s.wrong_count
+           FROM seven11_exams e
+           LEFT JOIN seven11_submissions s ON s.exam_id = e.id AND s.student_id = ?
+           WHERE e.is_active = 1 AND (e.grade IS NULL OR e.grade = '' OR lower(e.grade) = lower(?))
+           ORDER BY e.id DESC""",
+        (user["id"], user["grade"] or ""),
+    ).fetchall()
+    exams = [dict(row) for row in rows
+             if not row["lesson_id"] or row["lesson_id"] in visible_ids]
+    return templates.TemplateResponse(
+        request=request, name="student_seven11.html",
+        context={"user": user, "exams": exams},
+    )
+
+
+@app.get("/student/seven11/{exam_id}", response_class=HTMLResponse)
+def student_seven11_take(exam_id: int, request: Request,
+                         user: dict = Depends(get_current_user),
+                         db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "student":
+        return RedirectResponse("/login")
+    exam = _seven11_exam(db, exam_id)
+    if not exam["is_active"]:
+        return RedirectResponse("/student/seven11?error=inactive", status_code=status.HTTP_302_FOUND)
+    if not _seven11_visible(exam, user):
+        raise HTTPException(status_code=404)
+    if exam["lesson_id"] and exam["lesson_id"] not in {
+        row["id"] for row in _visible_lessons_for_student(db, user["grade"] or "")
+    }:
+        raise HTTPException(status_code=404)
+
+    now = int(time.time())
+    sub = _seven11_submission(db, exam_id, user["id"])
+    if not sub:
+        db.execute(
+            """INSERT INTO seven11_submissions (exam_id, student_id, status, started_at)
+               VALUES (?, ?, 'in_progress', ?)""", (exam_id, user["id"], now),
+        )
+        db.commit()
+        sub = _seven11_submission(db, exam_id, user["id"])
+
+    if sub["status"] in ("submitted", "graded"):
+        return RedirectResponse(f"/student/seven11/{exam_id}/result", status_code=status.HTTP_302_FOUND)
+
+    time_limit = int(exam["time_limit_minutes"] or 0)
+    remaining = max(0, int(sub["started_at"] or now) + time_limit * 60 - now) if time_limit else None
+    if remaining is not None and remaining <= 0:
+        answers = _load_json_object(sub["answers_json"])
+        final_score = score_answers(answers, _load_json_object(exam["correct_json"]))
+        _seven11_finalize(db, exam, sub, answers, final_score, int(sub["best_accuracy"] or 0))
+        return RedirectResponse(f"/student/seven11/{exam_id}/result", status_code=status.HTTP_302_FOUND)
+
+    specs = _seven11_specs(exam)
+    attempts = json.loads(sub["attempts_json"] or "[]")
+    last = attempts[-1] if attempts else None
+    wrong_labels = [_seven11_labels(specs).get(key, key) for key in (last or {}).get("wrong_fields", [])]
+    invalid_labels = [_seven11_labels(specs).get(key, key) for key in (last or {}).get("invalid_fields", [])]
+    return templates.TemplateResponse(
+        request=request, name="student_seven11_take.html",
+        context={
+            "user": user, "exam": dict(exam), "specs": _seven11_public_specs(specs),
+            "answers": _load_json_object(sub["answers_json"]),
+            "checked": request.query_params.get("checked") == "1",
+            "wrong_labels": wrong_labels, "invalid_labels": invalid_labels,
+            "last_accuracy": (last or {}).get("accuracy"),
+            "mistakes_used": int(sub["wrong_count"] or 0),
+            "mistakes_allowed": int(exam["mistakes_allowed"] or 0),
+            "time_limit_minutes": time_limit, "time_remaining": remaining,
+        },
+    )
+
+
+@app.post("/student/seven11/{exam_id}/submit")
+async def student_seven11_submit(exam_id: int, request: Request,
+                                 user: dict = Depends(get_current_user),
+                                 db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "student":
+        raise HTTPException(status_code=403)
+    exam = _seven11_exam(db, exam_id)
+    if not exam["is_active"] or not _seven11_visible(exam, user):
+        raise HTTPException(status_code=403, detail="Шалгалт идэвхгүй байна")
+    sub = _seven11_submission(db, exam_id, user["id"])
+    if not sub:
+        raise HTTPException(status_code=400, detail="Шалгалт эхлээгүй байна")
+    if sub["status"] in ("submitted", "graded"):
+        return RedirectResponse(f"/student/seven11/{exam_id}/result", status_code=status.HTTP_302_FOUND)
+
+    form = await request.form()
+    specs = _seven11_specs(exam)
+    answers = {spec["key"]: str(form.get(spec["key"]) or "").strip() for spec in specs}
+    correct = _load_json_object(exam["correct_json"])
+    final_score = score_answers(answers, correct)
+    best_accuracy = max(int(sub["best_accuracy"] or 0), final_score["accuracy"])
+    wrong_count = int(sub["wrong_count"] or 0) + (0 if final_score["all_correct"] else 1)
+    attempts = json.loads(sub["attempts_json"] or "[]")
+    attempts.append({
+        "number": len(attempts) + 1,
+        "answers": answers,
+        "correct_fields": final_score["correct_fields"],
+        "total_fields": final_score["total_fields"],
+        "accuracy": final_score["accuracy"],
+        "wrong_fields": final_score["wrong_fields"],
+        "invalid_fields": final_score["invalid_fields"],
+        "submitted_at": int(time.time()),
+    })
+    db.execute(
+        """UPDATE seven11_submissions
+           SET answers_json = ?, attempts_json = ?, wrong_count = ?, best_accuracy = ?
+           WHERE id = ?""",
+        (json.dumps(answers), json.dumps(attempts), wrong_count, best_accuracy, sub["id"]),
+    )
+    db.commit()
+    sub = _seven11_submission(db, exam_id, user["id"])
+
+    if final_score["all_correct"] or wrong_count > int(exam["mistakes_allowed"] or 0):
+        _seven11_finalize(db, exam, sub, answers, final_score, best_accuracy)
+        return RedirectResponse(f"/student/seven11/{exam_id}/result", status_code=status.HTTP_302_FOUND)
+    return RedirectResponse(f"/student/seven11/{exam_id}?checked=1", status_code=status.HTTP_302_FOUND)
+
+
+@app.get("/student/seven11/{exam_id}/result", response_class=HTMLResponse)
+def student_seven11_result(exam_id: int, request: Request,
+                           user: dict = Depends(get_current_user),
+                           db: sqlite3.Connection = Depends(get_db)):
+    if not user or user["role"] != "student":
+        return RedirectResponse("/login")
+    exam = _seven11_exam(db, exam_id)
+    sub = _seven11_submission(db, exam_id, user["id"])
+    if not sub or sub["status"] != "graded":
+        return RedirectResponse(f"/student/seven11/{exam_id}", status_code=status.HTTP_302_FOUND)
+    specs = _seven11_specs(exam)
+    attempts = json.loads(sub["attempts_json"] or "[]")
+    labels = _seven11_labels(specs)
+    for attempt in attempts:
+        attempt["wrong_labels"] = [labels.get(key, key) for key in attempt.get("wrong_fields", [])]
+    return templates.TemplateResponse(
+        request=request, name="student_seven11_result.html",
+        context={
+            "user": user, "exam": dict(exam), "submission": dict(sub),
+            "specs": specs, "answers": _load_json_object(sub["answers_json"]),
+            "result": _load_json_object(sub["feedback_json"]),
+            "attempts": attempts,
+        },
+    )

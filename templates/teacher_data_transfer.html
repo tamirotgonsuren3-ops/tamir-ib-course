@@ -41,7 +41,7 @@
         <button class="px-4 py-2 bg-[#714B67] text-white text-xs font-semibold rounded-lg hover:bg-[#5e3e56]">Импорт хийх</button>
       </form>
       {% if kind == 'students' %}
-        <p class="text-[11px] text-slate-400">Код/нэвтрэх нэр давхцвал мэдээллийг шинэчилнэ. Нууц үг хоосон бол хуучнаар үлдэнэ (шинэ сурагчид student123). Зураг оруулахгүй.</p>
+        <p class="text-[11px] text-slate-400">Сургуулийн <b>students_and_parents.csv</b> файлыг шууд оруулж болно. <b>Year Group</b> (жишээ нь <b>2026-12b</b>) → анги <b>12b</b>; <i>Grade</i> багана, Student ID-ийн префикс зөрвөл тоохгүй. Student ID = код/нэвтрэх нэр. Давхцвал мэдээллийг шинэчилнэ; хоосон нэмэлт талбарууд хуучнаар үлдэнэ. Шинэ сурагчийн нууц үг <b>student123</b> (хуучин загварт password багана байвал давамгайлна). Зураг оруулахгүй.</p>
       {% elif kind == 'quiz_scores' %}
         <p class="text-[11px] text-slate-400">Сурагчийн код, шалгалтын гарчигаар тааруулна. Дүн 0–8. Мөрийг олвол шинэчилнэ, олдохгүй бол шинээр нэмнэ.</p>
       {% else %}

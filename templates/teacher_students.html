@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="space-y-5">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <a href="/teacher" class="text-sm text-[#714B67] hover:underline">&larr; Самбар</a>
+      <h1 class="text-2xl font-black mt-1">Сурагчид · Профайл, царай, нууц үг</h1>
+      <p class="text-xs text-slate-500 mt-1">Сурагч өөрийн зургийг өөрөө оруулна. Багш зургаас царайг сургаж, камерын нэвтрэлтийг идэвхжүүлнэ. Нууц үгийг энд солиж өгч болно.</p>
+    </div>
+    {% if face_ready %}
+    <form action="/teacher/students/train-faces" method="POST">
+      <button class="px-4 py-2 bg-teal-700 text-white text-sm font-semibold rounded-xl hover:bg-teal-800">Бүх сурагчийн царайг сургах</button>
+    </form>
+    {% endif %}
+  </div>
+
+  {% if request.query_params.get('updated') == 'password' %}
+    <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">Нууц үг шинэчлэгдлээ.</div>
+  {% endif %}
+  {% if request.query_params.get('trained') %}
+    <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
+      {% if request.query_params.get('trained') == 'all' %}
+        Царай сургалт дууслаа: {{ request.query_params.get('ok', 0) }} амжилттай, {{ request.query_params.get('failed', 0) }} алгассан.
+      {% else %}Сурагчийн царай амжилттай сургагдлаа.{% endif %}
+    </div>
+  {% endif %}
+  {% set err = request.query_params.get('error') %}
+  {% if err %}
+    <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
+      {% if err == 'password' %}Шинэ нууц үг дор хаяж 4 тэмдэгтэй, хоёр талбар ижил байх ёстой.{% elif err == 'no_photo' %}Сурагч профайл зураг оруулаагүй байна.{% elif err == 'face_not_found' %}Зурагт царай олдсонгүй.{% elif err == 'multiple_faces' %}Зурагт хэд хэдэн царай байна.{% elif err == 'unavailable' %}Царай таних загвар ашиглах боломжгүй.{% elif err == 'missing' %}Сурагч олдсонгүй.{% else %}Алдаа гарлаа.{% endif %}
+    </div>
+  {% endif %}
+
+  <form method="GET" action="/teacher/students" class="bg-white p-4 rounded-2xl border flex gap-3 items-end flex-wrap">
+    <div>
+      <label class="block text-xs text-slate-500 mb-1">Анги</label>
+      <select name="grade" class="px-3 py-2 border rounded-lg">
+        <option value="">Бүх анги</option>
+        {% for g in grades %}<option value="{{ g }}" {% if g == selected_grade %}selected{% endif %}>{{ g }}</option>{% endfor %}
+      </select>
+    </div>
+    <button class="bg-slate-700 text-white px-4 py-2 rounded-lg text-sm">Харуулах</button>
+  </form>
+
+  <div class="bg-white rounded-2xl border overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs">
+        <thead class="bg-slate-50 text-slate-500 uppercase">
+          <tr>
+            <th class="p-2 text-left">Сурагч</th>
+            <th class="p-2">Зураг</th>
+            <th class="p-2">Царай сургалт</th>
+            <th class="p-2">Сургах</th>
+            <th class="p-2 text-left">Нууц үг солих</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in students %}
+          <tr class="border-t align-top">
+            <td class="p-2 font-semibold whitespace-nowrap">
+              {{ s.name or '' }} {{ s.surname or '' }}
+              <div class="text-slate-400">{{ s.student_code or s.username }} · {{ s.grade or '—' }}</div>
+            </td>
+            <td class="p-2 text-center">
+              {% if s.photo_path %}
+                <a href="/photo/{{ s.photo_path }}" target="_blank"><img src="/photo/{{ s.photo_path }}" alt="Зураг" class="h-16 w-16 object-cover rounded-lg border mx-auto"></a>
+              {% else %}<span class="text-slate-400">Оруулаагүй</span>{% endif %}
+            </td>
+            <td class="p-2 text-center">
+              {% if s.trained_count %}
+                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Сургагдсан ({{ s.trained_count }})</span>
+              {% else %}
+                <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">Сургаагүй</span>
+              {% endif %}
+            </td>
+            <td class="p-2 text-center">
+              {% if face_ready and s.photo_path %}
+              <form action="/teacher/students/{{ s.id }}/train-face" method="POST">
+                <button class="px-3 py-1.5 bg-teal-700 text-white rounded-lg">Сургах</button>
+              </form>
+              {% else %}<span class="text-slate-400">—</span>{% endif %}
+            </td>
+            <td class="p-2">
+              <form action="/teacher/students/{{ s.id }}/password" method="POST" class="flex flex-wrap items-center gap-1">
+                <input type="password" name="new_password" placeholder="Шинэ нууц үг" required class="w-32 px-2 py-1 border rounded">
+                <input type="password" name="confirm_password" placeholder="Давтах" required class="w-32 px-2 py-1 border rounded">
+                <button class="px-3 py-1.5 bg-[#714B67] text-white rounded-lg">Солих</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="p-8 text-center text-slate-400">Сурагч байхгүй байна.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

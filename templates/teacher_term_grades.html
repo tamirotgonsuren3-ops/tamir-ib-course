@@ -1,15 +1,37 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="space-y-6">
-  <div>
-    <a href="/teacher/setup" class="text-sm text-[#714B67] hover:underline">&larr; Тохиргоо</a>
-    <h1 class="text-2xl font-black mt-1">Улирлын дүн — автоматаар тооцох / багш засах</h1>
-    <p class="text-xs text-slate-500">
-      Тооцоо: A-D {{ (weights.criteria * 100) | int }}% + ирц {{ (weights.attendance * 100) | int }}% + гэрийн даалгавар {{ (weights.homework * 100) | int }}% + шалгалт {{ (weights.exam * 100) | int }}% + data analysis {{ (weights.data_analysis * 100) | int }}%
-      + нэмэгдэл/хасалт (ирцийн бонус, сахилгын шийтгэл, хичээлийн сахилга). Хоосон үлдээвэл тооцсон дүн хэвээр үлдэнэ.
-    </p>
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <a href="/teacher/setup" class="text-sm text-[#714B67] hover:underline">&larr; Тохиргоо</a>
+      <h1 class="text-2xl font-black mt-1">Улирлын дүн</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Дүн = тухайн улирлын <b>4 хэсэгтэй IB шалгалтын</b> A/B/C/D дундаж (олон шалгалт бол дундажлана)
+        − сахилгын хасалт <b>D-criteria-аас</b>. Нийт 16 оноо → IB 0–8 → Монгол 0–100 оноо.
+        Ирц, гэрийн даалгавар, data analysis энэ дүнд тооцогдохгүй.
+      </p>
+    </div>
+    <a href="/teacher/data-transfer" class="text-sm font-semibold text-teal-700 hover:underline">CSV экспорт/импорт →</a>
   </div>
-  {% if request.query_params.get('saved') is not none %}<div class="text-sm text-emerald-600">{{ request.query_params.get('saved') }} дүн хадгалагдлаа.</div>{% endif %}
+
+  {% if request.query_params.get('saved') is not none %}
+    <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">{{ request.query_params.get('saved') }} дүн хадгалагдлаа.</div>
+  {% endif %}
+  {% if request.query_params.get('error') %}
+    <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
+      {% if request.query_params.get('error') == 'evidence' %}
+        Сахилгын хасалт бүрт <b>тайлбар</b> болон <b>зураг</b> заавал байх ёстой.
+      {% elif request.query_params.get('error') == 'invalid_grade' %}
+        Ангийн нэр буруу байна.
+      {% elif request.query_params.get('error') == 'missing_fields' %}
+        Шаардлагатай талбарыг бөглөнө үү.
+      {% elif request.query_params.get('error') == 'exists' %}
+        Ийм сурагч аль хэдийн бүртгэгдсэн байна.
+      {% else %}
+        Оруулсан өгөгдлөө шалгана уу.
+      {% endif %}
+    </div>
+  {% endif %}
 
   <form method="GET" action="/teacher/term-grades" class="bg-white p-4 rounded-2xl border flex gap-3 items-end flex-wrap">
     <div><label class="block text-xs text-slate-500 mb-1">Улирал</label><select name="term_id" class="px-3 py-2 border rounded-lg">{% for t in terms %}<option value="{{ t.id }}" {% if t.id == selected_term %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></div>
@@ -27,46 +49,57 @@
         <thead class="bg-slate-50 text-slate-500 uppercase">
           <tr>
             <th class="p-2 text-left">Сурагч</th>
-            <th class="p-2">Өдөр</th>
-            <th class="p-2">Ирц ({{ (weights.attendance * 100) | int }}%)</th>
-            <th class="p-2">A-D ({{ (weights.criteria * 100) | int }}%)</th>
-            <th class="p-2">Гэрийн даалгавар ({{ (weights.homework * 100) | int }}%)</th>
-            <th class="p-2">Шалгалт ({{ (weights.exam * 100) | int }}%)</th>
-            <th class="p-2">Data analysis ({{ (weights.data_analysis * 100) | int }}%)</th>
-            <th class="p-2">Нэмэгдэл / Хасалт</th>
-            <th class="p-2">Тооцсон</th>
-            <th class="p-2">IB</th>
+            <th class="p-2">Шалгалт</th>
+            <th class="p-2">A</th>
+            <th class="p-2">B</th>
+            <th class="p-2">C</th>
+            <th class="p-2">D (хасалттай)</th>
+            <th class="p-2">Нийт / {{ ib_exam_max }}</th>
+            <th class="p-2">IB / 8</th>
             <th class="p-2">100 оноо</th>
+            <th class="p-2 text-left">Сахилгын баримт</th>
             <th class="p-2">Тайлбар</th>
           </tr>
         </thead>
         <tbody>
           {% for s in rows %}
           <tr class="border-t align-top">
-            <td class="p-2 font-semibold">{{ s.name }} {{ s.surname }}<div class="text-slate-400">{{ s.student_code or s.username }}</div></td>
-            <td class="p-2 text-center">{{ s.sessions }}</td>
-            <td class="p-2 text-center">{{ s.attendance_100 }}<div class="text-slate-400">{{ s.attendance_points }}/{{ s.attendance_max }}</div></td>
-            <td class="p-2 text-center">{{ s.criteria_100 }}<div class="text-slate-400">{{ s.criteria_ib }} IB</div></td>
-            <td class="p-2 text-center">{{ s.homework_100 }}<div class="text-slate-400">{{ s.homework_count }} даалг.</div></td>
-            <td class="p-2 text-center">{{ s.exam_100 }}<div class="text-slate-400">{{ s.exam_count }} шалгалт</div></td>
-            <td class="p-2 text-center">{{ s.da_100 }}<div class="text-slate-400">{{ s.da_score }}/{{ s.da_max }}</div></td>
+            <td class="p-2 font-semibold whitespace-nowrap">{{ s.name }} {{ s.surname }}<div class="text-slate-400">{{ s.student_code or s.username }}</div></td>
+            <td class="p-2 text-center">{{ s.exam_count }}<div class="text-slate-400">шалгалт</div></td>
+            <td class="p-2 text-center">{{ s.criteria_final.get('A', 0) }}</td>
+            <td class="p-2 text-center">{{ s.criteria_final.get('B', 0) }}</td>
+            <td class="p-2 text-center">{{ s.criteria_final.get('C', 0) }}</td>
             <td class="p-2 text-center">
-              <div class="{% if s.adjustment_points < 0 %}text-rose-600{% elif s.adjustment_points > 0 %}text-emerald-700{% endif %} font-semibold">{{ s.adjustment_points }}</div>
-              <div class="text-slate-400">ирц бонус: +{{ s.attendance_bonus }}</div>
-              <div class="text-slate-400">сахилга: {{ s.discipline_penalty }}</div>
-              <div class="text-slate-400">хичээл: {{ s.conduct_points }}</div>
+              <b class="{% if s.d_adjust < 0 %}text-rose-700{% elif s.d_adjust > 0 %}text-emerald-700{% endif %}">{{ s.criteria_final.get('D', 0) }}</b>
+              <div class="text-slate-400">дундж {{ s.d_before }} · хасалт −{{ s.d_deduction }}{% if s.d_bonus %} · нэмэх +{{ s.d_bonus }}{% endif %}</div>
             </td>
-            <td class="p-2 text-center font-semibold">{{ s.computed_100 }}</td>
+            <td class="p-2 text-center font-semibold">{{ s.exam_total }}</td>
             <td class="p-2 text-center"><input name="ib_{{ s.id }}" value="{{ s.final_ib }}" class="w-14 px-1 py-1 border rounded text-center"></td>
             <td class="p-2 text-center"><input name="final_{{ s.id }}" value="{{ s.final_100 }}" class="w-16 px-1 py-1 border rounded text-center {% if s.overridden %}bg-amber-50{% endif %}"></td>
+            <td class="p-2">
+              {% for rec in s.penalty_records %}
+                <div class="mb-2 p-1.5 rounded-lg bg-rose-50 border border-rose-100">
+                  <div class="font-semibold text-rose-700">{{ rec.date }} · −{{ (rec.score_delta|int)|abs }} (D)</div>
+                  <div class="text-slate-600">{{ rec.note or 'Тайлбар байхгүй' }}</div>
+                  <div class="text-slate-400">хассан: {{ (rec.teacher_surname or '') }} {{ rec.teacher_name or 'багш' }}</div>
+                  {% if rec.photo_path %}
+                    <a href="/discipline/photo/{{ rec.photo_path }}" target="_blank"><img src="/discipline/photo/{{ rec.photo_path }}" alt="Баримт" class="h-12 w-12 object-cover rounded border mt-1"></a>
+                  {% endif %}
+                </div>
+              {% else %}
+                <span class="text-slate-400"> Хасалт байхгүй</span>
+              {% endfor %}
+            </td>
             <td class="p-2"><input name="note_{{ s.id }}" value="{{ s.override_note }}" class="w-28 px-1 py-1 border rounded"></td>
           </tr>
+          {% else %}
+          <tr><td colspan="11" class="p-8 text-center text-slate-400">Энэ улиралд дүн тооцоолох сурагч байхгүй.</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
     <div class="p-4 border-t flex flex-wrap items-center justify-between gap-3">
-      <div class="text-[11px] text-slate-500">Анги-д нийтлэг бонус/сахилгын оноо нь тухайн улирлын хичээлүүдийн тоогоор хуваарилагдан тооцогдоно. Багш «IB»/«100 оноо»-г өөрчилж хадгалбал автоматаар тооцсон дүнг дарж бичнэ.</div>
+      <div class="text-[11px] text-slate-500">IB/100 талбарыг өөрчилж хадгалбал автоматаар тооцсон дүнг дарж бичнэ. Сахилгын хасалтыг «Сахилга / Урамшуулал» хуудсанд бүртгэнэ.</div>
       <button class="bg-[#714B67] text-white px-5 py-2 rounded-lg text-sm">Дүн хадгалах</button>
     </div>
   </form>

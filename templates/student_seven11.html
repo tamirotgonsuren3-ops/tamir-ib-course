@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="space-y-6">
+  <div>
+    <a href="/student" class="text-xs text-indigo-600 hover:underline">← Миний самбар</a>
+    <h1 class="text-2xl font-bold text-[#714B67] mt-1">Seven11 — өгөгдлийн шинжилгээ</h1>
+    <p class="text-sm text-slate-500 mt-1">CSV-г татаж, тооцооллыг хийгээд бүх талбарыг бөглөнө үү. Буруу хариултыг засаж дахин илгээх боломжтой.</p>
+  </div>
+  {% if request.query_params.get('error') == 'inactive' %}
+    <div class="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-sm">Энэ шалгалт одоогоор идэвхгүй байна.</div>
+  {% endif %}
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    {% for e in exams %}
+      <div class="bg-white p-5 rounded-2xl border shadow-sm flex justify-between items-start gap-3">
+        <div>
+          <h3 class="font-bold text-slate-800">{{ e.title }}</h3>
+          <p class="text-xs text-slate-500 mt-1">{{ e.description or '' }}</p>
+          <div class="text-xs text-slate-400 mt-2">⏱ {{ e.time_limit_minutes }} мин · {{ e.company_count }} компани × {{ e.product_count }} бараа · {{ e.row_count }} мөр · {{ e.tax_rate }}% татвар</div>
+          <div class="text-xs mt-1">
+            {% if e.submission_status == 'graded' %}
+              <span class="text-emerald-600">Дүн: {{ e.total_score }}/28 · IB {{ e.ib_score }}/7 · {{ e.best_accuracy }}% зөв</span>
+            {% elif e.submission_status == 'in_progress' %}
+              <span class="text-amber-600">Эхэлсэн — {{ e.wrong_count }} алдаа хийсэн</span>
+            {% else %}
+              <span class="text-slate-400">Эхлээгүй</span>
+            {% endif %}
+          </div>
+        </div>
+        {% if e.submission_status == 'graded' %}
+          <a href="/student/seven11/{{ e.id }}/result" class="px-4 py-2 bg-emerald-600 text-white text-xs font-semibold rounded-xl whitespace-nowrap">Үр дүн харах</a>
+        {% else %}
+          <a href="/student/seven11/{{ e.id }}" class="px-4 py-2 bg-purple-600 text-white text-xs font-semibold rounded-xl whitespace-nowrap">{% if e.submission_status == 'in_progress' %}Үргэлжлүүлэх{% else %}Эхлэх →{% endif %}</a>
+        {% endif %}
+      </div>
+    {% else %}
+      <div class="bg-white p-8 rounded-2xl border text-center text-slate-400 md:col-span-2">Одоогоор Seven11 шалгалт байхгүй байна.</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

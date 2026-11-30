@@ -50,12 +50,17 @@
         <p class="text-[11px] text-slate-400 mt-1">Сурагч зургийг хараад доторх бичгийг хуулж бичнэ.</p>
       </div>
       <div>
-        <label class="block text-xs font-semibold text-slate-500 mb-1">D хэсэг — жишиг текст (сонголттой)</label>
-        <textarea name="dictation_text" rows="2" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Зураг дээрх текст — нийцлийг мэдээлэл болгон харуулна"></textarea>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">D хэсэг — зурган дээрх <b>зөв текст</b></label>
+        <textarea name="dictation_text" rows="3" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Зурган дээрх бичгийг яг энд хуулж бичнэ үү — сурагчийн бичсэнтэй харьцуулж оноо өгнө"></textarea>
+        <p class="text-[11px] text-slate-400 mt-1">60–69% → 1, 70–79% → 2, 80–89% → 3, 90–100% → 4 оноо. Хоосон үлдвэл харьцуулалт хийгдэхгүй.</p>
       </div>
       <label class="flex items-start gap-2 text-xs text-slate-600">
         <input type="checkbox" name="translation_check" class="mt-0.5 text-[#714B67]">
         <span>Орчуулгын автомат шалгалт (Google Translate API түлхүүр байвал; үгүй бол Gemini/DeepSeek, тэгвэл бүтцийн шалгалт + багшийн хяналт)</span>
+      </label>
+      <label class="flex items-start gap-2 text-xs text-slate-600">
+        <input type="checkbox" name="b_no_paste" class="mt-0.5 text-[#714B67]">
+        <span><b>B хэсэг: copy/paste-ийг хаах</b> — сурагч зөвхөн өөрөө шивж бичих горимд ажиллана (орчуулга/зураг хайхаас хамааралгүй).</span>
       </label>
       <button type="submit" class="w-full py-2 bg-[#714B67] text-white rounded-xl text-sm font-semibold hover:bg-[#583950]">Үүсгэх</button>
     </form>
@@ -100,9 +105,9 @@
     <h2 class="font-bold text-slate-800 mb-2">Үнэлгээний дүрэм</h2>
     <ul class="list-disc pl-5 space-y-1">
       <li><b>A — Мэдлэг, ойлголт:</b> эх сурвалжийн жагсаалтад дор хаяж нэг <code>http(s)://</code> URL байвал 4 оноо.</li>
-      <li><b>B — Бүтээлч хандалт:</b> зураг, хүснэгт, chart эсвэл Word/PPT/Excel файл оруулсан бол 4 оноо.</li>
+      <li><b>B — Бүтээлч хандалт:</b> зураг, хүснэгт, chart, Word/PPT/Excel файл <em>эсвэл бичсэн тайлбар</em> байвал 4 оноо. Багш toggle товчоор copy/paste-ийг хааж болно.</li>
       <li><b>C — Орчуулга:</b> Англи эх, Монгол орчуулга хоёр талбар дүүрсэн бол 4 оноо. Автомат шалгалт зөвхөн зөвлөмж өгнө.</li>
-      <li><b>D — Хурдан бичих:</b> зургийг хараад хуулж бичсэн текст байвал 4 оноо; хуулж буулгахыг браузер түвшинд хаасан.</li>
+      <li><b>D — Хурдан бичих:</b> зурган дээрх зөв тексттэй харьцуулж, зөв бичсэний хувиар 0–4 оноо (60%-с доогуур бол 0). Хуулж буулгах оролдлого том улаан анхааруулга өгнө.</li>
     </ul>
   </div>
 </div>

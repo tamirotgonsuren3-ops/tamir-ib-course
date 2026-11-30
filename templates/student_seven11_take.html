@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-6">
+  <div class="bg-white p-6 rounded-2xl border shadow-sm flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <a href="/student/seven11" class="text-xs text-indigo-600 hover:underline">← Seven11 шалгалтууд</a>
+      <h1 class="text-2xl font-bold text-[#714B67] mt-1">{{ exam.title }}</h1>
+      <p class="text-sm text-slate-500 mt-1">{{ exam.description or '' }}</p>
+      <p class="text-xs text-slate-400 mt-1">{{ exam.company_count }} компани · {{ exam.product_count }} бараа · {{ exam.row_count }} мөр · татвар {{ exam.tax_rate }}% · {{ exam.time_limit_minutes }} мин</p>
+    </div>
+    <div class="flex gap-3">
+      <div class="px-4 py-2 rounded-xl border bg-slate-50 text-center min-w-[130px]">
+        <div class="text-[10px] uppercase tracking-wide text-slate-500">Үлдсэн алдаа</div>
+        <div class="text-xl font-black {{ 'text-rose-600' if mistakes_allowed - mistakes_used <= 1 else 'text-[#714B67]' }}">{{ [mistakes_allowed - mistakes_used, 0]|max }}</div>
+      </div>
+      {% if time_remaining is not none %}
+      <div class="px-4 py-2 rounded-xl border bg-slate-50 text-center min-w-[150px]">
+        <div class="text-[10px] uppercase tracking-wide text-slate-500">Үлдсэн хугацаа</div>
+        <div id="seven11Timer" class="text-xl font-black text-[#714B67] tabular-nums">--:--</div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="bg-white p-5 rounded-2xl border flex flex-wrap items-center gap-4">
+    <div class="text-sm font-semibold text-slate-700">Эх сурвалж:</div>
+    <a href="/seven11/{{ exam.id }}/download/csv" class="px-4 py-2 bg-slate-700 text-white text-xs rounded-xl">📄 Борлуулалтын CSV татах</a>
+    {% if exam.allow_script %}
+      <a href="/seven11/{{ exam.id }}/download/script" class="px-4 py-2 bg-indigo-600 text-white text-xs rounded-xl">🐍 calculate_sample.py татах</a>
+    {% else %}
+      <span class="px-4 py-2 bg-slate-100 text-slate-400 text-xs rounded-xl">Скрипт таталтыг багш хаасан</span>
+    {% endif %}
+    <span class="text-xs text-slate-400">Хуулж буулгахыг зөвшөөрнө — харин тооцоогоо өөрөө хийж, бүх талбарыг integer тоогоор бөглөнө үү.</span>
+  </div>
+
+  {% if checked %}
+  <div class="p-5 rounded-2xl border-2 border-rose-300 bg-rose-50 text-rose-800 text-sm">
+    <div class="font-black text-lg">❌ {{ wrong_labels|length }} талбар буруу байна — засаад дахин илгээнэ үү.</div>
+    {% if last_accuracy is not none %}<div class="mt-1">Энэ оролдлогын зөв хувь: <b>{{ last_accuracy }}%</b></div>{% endif %}
+    {% if wrong_labels %}
+      <ul class="mt-2 list-disc list-inside text-xs space-y-0.5">{% for label in wrong_labels %}<li>{{ label }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if invalid_labels %}
+      <p class="mt-2 text-xs font-bold">Зөвхөн бүхэл тоо (integer) оруулна уу: {{ invalid_labels|join(', ') }}</p>
+    {% endif %}
+    <p class="mt-2 text-xs">Зөв утгыг харуулахгүй — дахин тооцоолж үзээрэй. Алдаа дуусмагц дүн автоматаар хадгалагдана.</p>
+  </div>
+  {% endif %}
+
+  <form id="seven11Form" method="POST" action="/student/seven11/{{ exam.id }}/submit" class="space-y-6">
+    <section class="bg-white p-6 rounded-2xl border shadow-sm">
+      <h2 class="font-bold text-slate-800 mb-1">1 · Зарагдсан ширхэг</h2>
+      <p class="text-xs text-slate-500 mb-4">Компани тус бүрийн бараа тус бүрээр жилийн турш зарагдсан нийт ширхэг.</p>
+      <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {% for spec in specs if spec.key.startswith('units_') %}
+        <label class="block">
+          <span class="block text-xs font-semibold text-slate-500 mb-1">{{ spec.label }}</span>
+          <input type="text" inputmode="numeric" pattern="[0-9]*" name="{{ spec.key }}" value="{{ answers.get(spec.key, '') }}" class="integer-input w-full px-3 py-2 border rounded-xl text-sm" placeholder="жишээ: 1240">
+        </label>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="bg-white p-6 rounded-2xl border shadow-sm">
+      <h2 class="font-bold text-slate-800 mb-1">2 · Орлого (₮)</h2>
+      <p class="text-xs text-slate-500 mb-4">Ширхэг × барааны үнэ. Зөвхөн бүхэл төгрөгөөр бичнэ үү.</p>
+      <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {% for spec in specs if spec.key.startswith('revenue_') %}
+        <label class="block">
+          <span class="block text-xs font-semibold text-slate-500 mb-1">{{ spec.label }}</span>
+          <input type="text" inputmode="numeric" pattern="[0-9]*" name="{{ spec.key }}" value="{{ answers.get(spec.key, '') }}" class="integer-input w-full px-3 py-2 border rounded-xl text-sm" placeholder="жишээ: 62000000">
+        </label>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="bg-white p-6 rounded-2xl border shadow-sm">
+      <h2 class="font-bold text-slate-800 mb-4">3 · Татвар, дүгнэлт</h2>
+      {% for spec in specs if spec.key == 'tax_total' %}
+      <label class="block max-w-md mb-5">
+        <span class="block text-xs font-semibold text-slate-500 mb-1">{{ spec.label }}</span>
+        <input type="text" inputmode="numeric" pattern="[0-9]*" name="{{ spec.key }}" value="{{ answers.get(spec.key, '') }}" class="integer-input w-full px-3 py-2 border rounded-xl text-sm" placeholder="жишээ: 9300000">
+      </label>
+      {% endfor %}
+
+      <div class="grid md:grid-cols-2 gap-5">
+        {% for spec in specs if spec.group == 'choice' and spec.key != 'best_month' and spec.key != 'worst_month' %}
+        <fieldset class="p-4 border rounded-xl">
+          <legend class="text-xs font-bold text-slate-600 px-1">{{ spec.label }}</legend>
+          <div class="space-y-1 mt-1">
+            {% for option in spec.options %}
+            <label class="flex items-center gap-2 text-sm">
+              <input type="radio" name="{{ spec.key }}" value="{{ option.value }}" {% if answers.get(spec.key, '')|string == option.value|string %}checked{% endif %} class="text-[#714B67]">
+              {{ option.label }}
+            </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+        {% endfor %}
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-5 mt-5">
+        {% for spec in specs if spec.key == 'best_month' or spec.key == 'worst_month' %}
+        <label class="block">
+          <span class="block text-xs font-semibold text-slate-500 mb-1">{{ spec.label }}</span>
+          <select name="{{ spec.key }}" class="w-full px-3 py-2 border rounded-xl text-sm">
+            <option value="">— сар сонгох —</option>
+            {% for option in spec.options %}
+              <option value="{{ option.value }}" {% if answers.get(spec.key, '')|string == option.value|string %}selected{% endif %}>{{ option.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% endfor %}
+      </div>
+    </section>
+
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <p class="text-xs text-slate-500">Бүх талбар бөглөсөн эсэхээ шалгана уу. Буруу илгээх бүрд 1 алдаа тооцоогдох ба зөв хариултыг засах боломжтой.</p>
+      <button class="px-6 py-3 bg-[#714B67] text-white rounded-xl text-sm font-bold">Шалгах / илгээх →</button>
+    </div>
+  </form>
+</div>
+
+<script>
+(function() {
+  document.querySelectorAll('.integer-input').forEach(function(input) {
+    input.addEventListener('input', function() {
+      var clean = this.value.replace(/[^0-9]/g, '');
+      if (this.value !== clean) this.value = clean;
+    });
+  });
+  var display = document.getElementById('seven11Timer');
+  if (display) {
+    var seconds = {{ time_remaining if time_remaining is not none else 0 }};
+    setInterval(function() {
+      seconds = Math.max(0, seconds - 1);
+      var m = Math.floor(seconds / 60), s = seconds % 60;
+      display.textContent = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+      if (seconds === 0) document.getElementById('seven11Form').submit();
+    }, 1000);
+  }
+})();
+</script>
+{% endblock %}

@@ -41,6 +41,41 @@ def _similarity(left: str, right: str) -> float:
     return round(difflib.SequenceMatcher(None, left, right).ratio(), 3)
 
 
+def dictation_points(expected_text, typed_text) -> dict:
+    """Compare typed copy with the teacher's text and award 0-4 points.
+
+    Boundaries are lower-inclusive: 60-69% = 1, 70-79% = 2,
+    80-89% = 3, 90-100% = 4. Comparison ignores repeated/trailing spaces
+    but is case- and punctuation-sensitive, like a real copying exercise.
+    """
+    expected, typed = normalize_text(expected_text), normalize_text(typed_text)
+    if not expected:
+        return {
+            "available": False, "accuracy": 0.0, "points": 0,
+            "note": "Багш жишиг текст оруулаагүй тул нийцлийг тооцоолсонгүй.",
+        }
+    if not typed:
+        return {
+            "available": True, "accuracy": 0.0, "points": 0,
+            "note": "Зурган дээрх бичгийг хуулж бичээгүй (0%).",
+        }
+    accuracy = round(difflib.SequenceMatcher(None, expected, typed).ratio() * 100, 1)
+    if accuracy >= 90:
+        points = 4
+    elif accuracy >= 80:
+        points = 3
+    elif accuracy >= 70:
+        points = 2
+    elif accuracy >= 60:
+        points = 1
+    else:
+        points = 0
+    return {
+        "available": True, "accuracy": accuracy, "points": points,
+        "note": f"{accuracy}% зөв бичсэн → {points}/4 оноо.",
+    }
+
+
 def _google_translate(text: str, api_key: str) -> str:
     response = requests.post(
         "https://translation.googleapis.com/language/translate/v2",
@@ -161,9 +196,10 @@ def check_translation(english: str, mongolian: str, *, google_key: str | None = 
 
 
 def score_ib_exam(*, sources_text: str = "", creative_files=None,
-                  english_text: str = "", mongolian_text: str = "",
-                  typed_text: str = "", typed_keys: int | None = None,
-                  expected_text: str = "", translation_check: bool = False,
+                  creative_text: str = "", english_text: str = "",
+                  mongolian_text: str = "", typed_text: str = "",
+                  typed_keys: int | None = None, expected_text: str = "",
+                  translation_check: bool = False,
                   google_key: str | None = None, gemini_key: str | None = None,
                   deepseek_key: str | None = None) -> dict:
     """Score the four sections. Returns per-criterion, total and IB scores."""
@@ -182,11 +218,17 @@ def score_ib_exam(*, sources_text: str = "", creative_files=None,
         name = str((item or {}).get("filename") or (item or {}).get("path") or "")
         if os.path.splitext(name)[1].lower() in ALLOWED_CREATIVE_EXTENSIONS:
             valid_files.append(name)
-    if valid_files:
+    creative = normalize_text(creative_text)
+    if valid_files or creative:
         criteria["B"] = POINTS_PER_CRITERION
-        feedback["B"] = f"{len(valid_files)} бүтээлч файл/зураг хүлээн авлаа."
+        parts = []
+        if valid_files:
+            parts.append(f"{len(valid_files)} бүтээлч файл/зураг")
+        if creative:
+            parts.append("бичсэн тайлбар")
+        feedback["B"] = ", ".join(parts) + " хүлээн авлаа."
     else:
-        feedback["B"] = "Зураг, хүснэгт, chart эсвэл Word/PPT/Excel файл оруулаагүй."
+        feedback["B"] = "Зураг, хүснэгт, chart, Word/PPT/Excel файл эсвэл тайлбар бичээгүй."
 
     english, mongolian = normalize_text(english_text), normalize_text(mongolian_text)
     if english and mongolian:
@@ -201,9 +243,24 @@ def score_ib_exam(*, sources_text: str = "", creative_files=None,
         feedback["C"] = "Хоосон талбар: " + ", ".join(missing) + "."
 
     typed = normalize_text(typed_text)
-    if typed:
+    dictation = dictation_points(expected_text, typed_text)
+    if dictation["available"]:
+        criteria["D"] = dictation["points"]
+        feedback["D"] = dictation["note"]
+        feedback["dictation_match"] = {
+            "accuracy": dictation["accuracy"],
+            "percent": dictation["accuracy"],
+            "points": dictation["points"],
+            "note": dictation["note"],
+        }
+    elif typed:
+        # Backward compatibility for exams created before a reference text was required.
         criteria["D"] = POINTS_PER_CRITERION
-        feedback["D"] = f"{len(typed)} тэмдэгт хуулж бичсэн."
+        feedback["D"] = f"{len(typed)} тэмдэгт хуулж бичсэн (жишиг текст байхгүй — багш хянана уу)."
+        feedback["dictation_match"] = {
+            "accuracy": None, "percent": None, "points": None,
+            "note": "Багш жишиг текст оруулаагүй тул зөв бичсэний хувь тооцоогдохгүй.",
+        }
     else:
         feedback["D"] = "Зураг дээрх бичгийг хуулж бичээгүй."
 
@@ -213,11 +270,6 @@ def score_ib_exam(*, sources_text: str = "", creative_files=None,
             gemini_key=gemini_key, deepseek_key=deepseek_key,
         )
 
-    if expected_text and typed:
-        feedback["dictation_match"] = {
-            "similarity": _similarity(expected_text, typed),
-            "note": "Багшийн жишигтэй нийцлийн харьцуулалт (зөвхөн мэдээлэл).",
-        }
     if typed_keys is not None and typed and typed_keys < len(typed) // 2:
         feedback["paste_suspected"] = {
             "keystrokes": typed_keys,

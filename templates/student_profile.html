@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-3xl mx-auto space-y-5">
+  <div>
+    <a href="/student" class="text-sm text-[#714B67] hover:underline">&larr; Самбар</a>
+    <h1 class="text-2xl font-black mt-1">Миний профайл</h1>
+  </div>
+
+  {% if request.query_params.get('saved') %}
+    <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">Профайл зураг хадгалагдлаа.</div>
+  {% endif %}
+  {% set err = request.query_params.get('error') %}
+  {% if err %}
+    <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
+      {% if err == 'no_face' %}Зурагт нэг тодорхой царай олдсонгүй. Нүүрээ бүрэн харуулсан зураг оруулна уу.{% elif err == 'invalid_photo' %}Зөвхөн JPG/PNG/WEBP, 8MB-аас бага зураг оруулна уу.{% else %}Алдаа гарлаа.{% endif %}
+    </div>
+  {% endif %}
+
+  <div class="bg-white p-6 rounded-2xl border shadow-sm grid grid-cols-1 md:grid-cols-[160px_1fr] gap-6">
+    <div>
+      {% if user.photo_path %}
+        <img src="/photo/{{ user.photo_path }}" alt="Профайл зураг" class="w-40 h-40 object-cover rounded-2xl border shadow-sm">
+      {% else %}
+        <div class="w-40 h-40 rounded-2xl bg-slate-100 flex items-center justify-center text-5xl text-slate-400">👤</div>
+      {% endif %}
+    </div>
+    <div class="space-y-4">
+      <div>
+        <div class="text-lg font-bold">{{ user.name or '' }} {{ user.surname or '' }}</div>
+        <div class="text-xs text-slate-500">{{ user.student_code or user.username }} · {{ user.grade or '—' }} анги</div>
+      </div>
+      <div class="p-3 rounded-xl {% if trained_count %}bg-emerald-50 text-emerald-800{% else %}bg-amber-50 text-amber-800{% endif %} text-sm">
+        {% if not face_ready %}
+          Царай таних загвар ашиглах боломжгүй байна.
+        {% elif trained_count %}
+          Царай чинь багшаар сургагдсан байна. <a href="/face-login" class="font-bold underline">Камераар нэвтрэх →</a>
+        {% else %}
+          Профайл зургаа оруулсны дараа багш царайг чинь сургана. Дараа нь камераар нэвтрэх боломжтой болно.
+        {% endif %}
+      </div>
+      <form action="/student/profile/photo" method="POST" enctype="multipart/form-data" class="space-y-2">
+        <label class="block text-sm font-semibold">Профайл зураг солих / оруулах</label>
+        <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required class="w-full text-xs border rounded-xl p-2 bg-white">
+        <p class="text-[11px] text-slate-500">Зурагт таны царай ганцаар, тод харагдах ёстой. JPG/PNG/WEBP, дээд тал нь 8MB.</p>
+        <button type="submit" class="px-5 py-2 bg-[#714B67] text-white font-semibold rounded-xl hover:bg-[#5b3c53]">Зураг хадгалах</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

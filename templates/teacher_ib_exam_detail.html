@@ -7,7 +7,14 @@
       <h1 class="text-2xl font-bold text-[#714B67] mt-1">{{ exam.title }}</h1>
       <p class="text-sm text-slate-500">{{ exam.description or 'Тайлбар байхгүй' }}</p>
     </div>
-    <a href="/student/ib-exam/{{ exam.id }}" class="px-4 py-2 bg-teal-600 text-white text-sm rounded-xl hover:bg-teal-700">Сурагчийн хувилбар</a>
+    <div class="flex items-center gap-2 flex-wrap">
+      <a href="/student/ib-exam/{{ exam.id }}" class="px-4 py-2 bg-teal-600 text-white text-sm rounded-xl hover:bg-teal-700">Сурагчийн хувилбар</a>
+      <form action="/teacher/ib-exam/{{ exam.id }}/toggle-b-paste" method="POST">
+        <button class="px-4 py-2 text-sm font-semibold rounded-xl border {% if exam.b_no_paste %}bg-rose-600 text-white border-rose-700 hover:bg-rose-700{% else %}bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200{% endif %}">
+          {% if exam.b_no_paste %}B: copy/paste ХААГДСАН — нээх{% else %}B: copy/paste хаах (зивэх горим){% endif %}
+        </button>
+      </form>
+    </div>
   </div>
 
   {% if request.query_params.get('updated') or request.query_params.get('saved') %}
@@ -48,8 +55,9 @@
         </select>
       </div>
       <div>
-        <label class="block text-xs font-semibold text-slate-500 mb-1">Жишиг текст (D)</label>
-        <textarea name="dictation_text" rows="2" class="w-full px-3 py-2 border rounded-xl text-sm">{{ exam.dictation_text or '' }}</textarea>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">D — зурган дээрх зөв текст</label>
+        <textarea name="dictation_text" rows="3" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Сурагчийн бичсэнтэй харьцуулах яг текст">{{ exam.dictation_text or '' }}</textarea>
+        <p class="text-[11px] text-slate-400 mt-1">60–69% → 1, 70–79% → 2, 80–89% → 3, 90–100% → 4 оноо.</p>
       </div>
       <div>
         <label class="block text-xs font-semibold text-slate-500 mb-1">Бичигтэй зураг солих</label>
@@ -61,6 +69,10 @@
       <label class="flex items-center gap-2 text-xs text-slate-600">
         <input type="checkbox" name="translation_check" {% if exam.translation_check %}checked{% endif %} class="text-[#714B67]">
         Орчуулгын автомат шалгалт
+      </label>
+      <label class="flex items-start gap-2 text-xs text-slate-600">
+        <input type="checkbox" name="b_no_paste" {% if exam.b_no_paste %}checked{% endif %} class="mt-0.5 text-[#714B67]">
+        <span>B хэсэгт copy/paste хаах (зивэх горим)</span>
       </label>
       <button class="w-full py-2 bg-[#714B67] text-white rounded-xl text-sm font-semibold">Хадгалах</button>
     </form>
@@ -102,6 +114,10 @@
                       {% for f in files %}<li><a class="text-indigo-700 hover:underline" href="/ib-exam/file/{{ f.path }}" target="_blank">📎 {{ f.filename }}</a></li>{% endfor %}
                     </ul>
                   {% else %}<div class="text-xs text-slate-400 mt-1">Файл байхгүй</div>{% endif %}
+                  {% if s.answers.get('creative_text') %}
+                    <div class="text-xs font-bold text-slate-500 mt-3">Бичсэн тайлбар</div>
+                    <div class="whitespace-pre-wrap text-xs mt-1">{{ s.answers.get('creative_text') }}</div>
+                  {% endif %}
                 </div>
                 <div class="bg-slate-50 p-3 rounded-xl">
                   <div class="text-xs font-bold text-slate-500">C — Англи эх</div>
@@ -120,7 +136,16 @@
                 <div>A: {{ fb.get('A', '') }} · B: {{ fb.get('B', '') }}</div>
                 <div>C: {{ fb.get('C', '') }} · D: {{ fb.get('D', '') }}</div>
                 {% if fb.get('translation') %}<div>Орчуулга ({{ fb.translation.get('mode') }}): {{ fb.translation.get('note', '') }}</div>{% endif %}
-                {% if fb.get('dictation_match') %}<div>Жишигтэй нийцэл: {{ fb.dictation_match.get('similarity', 0) }}</div>{% endif %}
+                {% if fb.get('dictation_match') %}
+                  {% set dm = fb.dictation_match %}
+                  <div>
+                    {% if dm.get('accuracy') is not none %}
+                      D зөв бичсэн: <b>{{ dm.get('accuracy') }}%</b> · оноо <b>{{ dm.get('points', 0) }}/4</b>
+                    {% else %}
+                      {{ dm.get('note', '') }}
+                    {% endif %}
+                  </div>
+                {% endif %}
                 {% if fb.get('paste_suspected') %}<div class="text-rose-700">⚠ {{ fb.paste_suspected.get('note', '') }}</div>{% endif %}
                 {% if s.manual_note %}<div class="text-indigo-700">Багшийн тэмдэглэл: {{ s.manual_note }}</div>{% endif %}
               </div>

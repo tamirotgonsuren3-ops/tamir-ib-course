@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="max-w-4xl mx-auto space-y-6">
+  <div id="pasteAlert" role="alert" class="hidden fixed inset-x-0 top-6 z-[9999] mx-auto max-w-3xl px-6 py-5 rounded-2xl bg-red-700 text-white text-center shadow-2xl border-4 border-red-300">
+    <div class="text-3xl md:text-5xl font-black tracking-tight">🚫 ХУУЛЖ БУУЛГАХ ХОРИГЛОГДСОН</div>
+    <div id="pasteAlertDetail" class="mt-2 text-sm md:text-xl font-bold">Өөрөө шивж бичнэ үү.</div>
+  </div>
+
   <div class="bg-white p-6 rounded-2xl border shadow-sm flex flex-wrap items-start justify-between gap-4">
     <div>
       <a href="/student/ib-exam" class="text-xs text-indigo-600 hover:underline">← Шалгалтууд</a>
@@ -36,13 +41,20 @@
       <div class="flex items-center gap-2 mb-3">
         <span class="w-8 h-8 rounded-lg bg-fuchsia-100 text-fuchsia-700 font-black flex items-center justify-center">B</span>
         <div>
-          <h2 class="font-bold text-slate-800">Бүтээлчээр хандах — зураг, хүснэгт, chart, файл</h2>
-          <p class="text-xs text-slate-500">Сэдвийг баримт нотолгоогоор баяжуулж, холбогдох зураг/хүснэгт/chart эсвэл Word, PPT, Excel файл оруулна уу. Файл байвал 4 оноо.</p>
+          <h2 class="font-bold text-slate-800">Бүтээлчээр хандах — зураг, хүснэгт, chart, файл, тайлбар</h2>
+          <p class="text-xs text-slate-500">Сэдвийг баримт нотолгоогоор баяжуулж, холбогдох файл оруулна уу эсвэл өөрийнхөө үгээр тайлбар бичнэ үү. Файл <em>эсвэл</em> тайлбар байвал 4 оноо.</p>
+          {% if exam.b_no_paste %}
+            <p class="text-[11px] font-bold text-rose-700 mt-1">⚠ Энэ хэсэгт зөвхөн шивж бичих горим идэвхтэй — хуулж буулгахыг оролдвол том улаан анхааруулга гарна.</p>
+          {% endif %}
         </div>
       </div>
       <input type="file" name="creative_files" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.svg,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt"
         class="w-full text-sm p-3 border border-dashed rounded-xl bg-slate-50">
       <p class="text-[11px] text-slate-400 mt-2">Файл бүр дээд тал нь 15 MB. Хэд хэдэн файл сонгож болно.</p>
+      <label class="block text-xs font-semibold text-slate-500 mt-4 mb-1">Бүтээлч тайлбар (өөрийнхөө үгээр)</label>
+      <textarea id="creativeTextInput" name="creative_text" rows="5" class="w-full p-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-fuchsia-500"
+        placeholder="Юу хийснээ, ямар баримт олсноо өөрийнхөө үгээр тайлбарла...">{{ answers.get('creative_text') or '' }}</textarea>
+      <p id="bPasteWarning" class="text-xs text-rose-600 mt-1 h-4"></p>
     </section>
 
     <section class="bg-white p-6 rounded-2xl border shadow-sm">
@@ -70,7 +82,7 @@
         <span class="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 font-black flex items-center justify-center">D</span>
         <div>
           <h2 class="font-bold text-slate-800">Хурдан бичих ур чадвар</h2>
-          <p class="text-xs text-slate-500">Доорх зурган дээрх бичгийг хараад яг хуулж бичнэ үү. Энэ хэсэгт хуулж буулгах (Ctrl+V, copy/paste) хаагдсан. Бичсэн текст байвал 4 оноо.</p>
+          <p class="text-xs text-slate-500">Доорх зурган дээрх бичгийг хараад яг хуулж бичнэ үү. Энэ хэсэгт хуулж буулгах (Ctrl+V, copy/paste) хаагдсан; оролдвол том улаан анхааруулга гарна. Зөв бичсэний хувиар 60–69% → 1, 70–79% → 2, 80–89% → 3, 90–100% → 4 оноо.</p>
         </div>
       </div>
       {% if exam.prompt_image_path %}
@@ -93,32 +105,65 @@
 
 <script>
 (function() {
+  var alertBox = document.getElementById('pasteAlert');
+  var alertDetail = document.getElementById('pasteAlertDetail');
+  var alertTimer = null;
+
+  function bigAlert(message) {
+    if (!alertBox) return;
+    if (alertDetail) alertDetail.textContent = message;
+    alertBox.classList.remove('hidden');
+    if (alertTimer) clearTimeout(alertTimer);
+    alertTimer = setTimeout(function() { alertBox.classList.add('hidden'); }, 3500);
+  }
+
+  function blocked(event, message, warning) {
+    if (event) event.preventDefault();
+    if (warning) warning.textContent = message;
+    bigAlert(message);
+    return false;
+  }
+
+  function protectField(field, warning, message) {
+    if (!field) return;
+    ['paste', 'copy', 'cut', 'contextmenu', 'dragstart', 'drop'].forEach(function(type) {
+      field.addEventListener(type, function(event) { blocked(event, message, warning); });
+    });
+    field.addEventListener('beforeinput', function(event) {
+      if (event.inputType && event.inputType.indexOf('insertFrom') === 0) {
+        blocked(event, message, warning);
+      }
+    });
+    field.addEventListener('keydown', function(event) {
+      if ((event.ctrlKey || event.metaKey) && 'vVcCxX'.indexOf(event.key) !== -1) {
+        blocked(event, message, warning);
+      }
+    });
+  }
+
+  // D хэсэг: хуулж бичих дасгал тул үргэлж хаана.
   var dictation = document.getElementById('dictationInput');
   var keysField = document.getElementById('typedKeysField');
   var warning = document.getElementById('pasteWarning');
   var keyCount = parseInt(keysField.value || '0', 10);
-
-  function blocked(event) {
-    if (warning) warning.textContent = 'Энэ хэсэгт хуулж буулгахыг зөвшөөрөхгүй — өөрөө бичнэ үү.';
-    if (event) event.preventDefault();
-    return false;
-  }
-  ['paste', 'copy', 'cut', 'contextmenu', 'dragstart', 'drop'].forEach(function(type) {
-    dictation.addEventListener(type, blocked);
-  });
-  dictation.addEventListener('beforeinput', function(e) {
-    if (e.inputType && e.inputType.indexOf('insertFrom') === 0) blocked(e);
-  });
+  protectField(dictation, warning, 'D хэсэгт хуулж буулгахыг зөвшөөрөхгүй — зургийг хараад өөрөө шивж бичнэ үү.');
   dictation.addEventListener('keydown', function(e) {
-    if ((e.ctrlKey || e.metaKey) && ['v', 'V', 'c', 'C', 'x', 'X'].indexOf(e.key) !== -1) {
-      blocked(e);
-      return;
-    }
+    if (e.defaultPrevented) return;
     if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete') {
       keyCount += 1;
       keysField.value = String(keyCount);
     }
   });
+
+  // B хэсэг: багш toggle хийсэн үед л зивэх горимд шилжүүлнэ.
+  var bNoPaste = {{ 'true' if exam.b_no_paste else 'false' }};
+  if (bNoPaste) {
+    protectField(
+      document.getElementById('creativeTextInput'),
+      document.getElementById('bPasteWarning'),
+      'B хэсэгт copy/paste унтраалттай — зөвхөн өөрийнхөө үгээр шивж бичнэ үү.'
+    );
+  }
 })();
 </script>
 

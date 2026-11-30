@@ -2,6 +2,7 @@ import unittest
 
 from ib_exam_engine import (
     check_translation,
+    dictation_points,
     find_urls,
     score_ib_exam,
 )
@@ -50,6 +51,44 @@ class IbExamScoringTests(unittest.TestCase):
         result = check_translation("Hello world", "Сайн байна уу")
         self.assertIn(result["mode"], {"google", "gemini", "deepseek", "heuristic"})
         self.assertTrue(result["note"])
+
+    def test_dictation_accuracy_bands(self):
+        expected = "Odoo inventory tracks stock levels and reports"
+        cases = [
+            (expected, 4),
+            ("Odoo inventory tracks stock levels and report", 4),
+            ("Odoo inventory tracks stock levels", 3),
+            ("Odoo inventory tracks stock", 2),
+            ("Odoo inventory track", 1),
+            ("Odoo", 0),
+            ("", 0),
+        ]
+        for typed, points in cases:
+            with self.subTest(typed=typed):
+                outcome = dictation_points(expected, typed)
+                self.assertEqual(outcome["points"], points)
+                self.assertGreaterEqual(outcome["accuracy"], 0)
+                self.assertLessEqual(outcome["accuracy"], 100)
+
+    def test_score_uses_dictation_percentage_when_reference_exists(self):
+        result = score_ib_exam(
+            expected_text="Odoo inventory tracks stock levels and reports",
+            typed_text="Odoo inventory tracks stock",
+        )
+        self.assertEqual(result["criteria"]["D"], 2)
+        self.assertIn("dictation_match", result["feedback"])
+        self.assertEqual(result["feedback"]["dictation_match"]["points"], 2)
+        self.assertGreaterEqual(result["feedback"]["dictation_match"]["accuracy"], 60)
+
+    def test_creative_text_can_earn_b_points(self):
+        result = score_ib_exam(creative_text="Би Odoo тайлангийн жишээ бэлдлээ.")
+        self.assertEqual(result["criteria"]["B"], 4)
+        self.assertIn("бичсэн тайлбар", result["feedback"]["B"])
+
+    def test_dictation_without_reference_keeps_legacy_score(self):
+        result = score_ib_exam(typed_text="Odoo inventory")
+        self.assertEqual(result["criteria"]["D"], 4)
+        self.assertIsNone(result["feedback"]["dictation_match"]["accuracy"])
 
 
 if __name__ == "__main__":

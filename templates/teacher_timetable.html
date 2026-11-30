@@ -78,12 +78,57 @@
                   </div>
                 </div>
               {% endfor %}
+              {% set cell_deductions = deduction_grid.get((day_index, p), []) %}
+              {% if p == 1 %}{% set cell_deductions = cell_deductions + deduction_grid.get((day_index, 0), []) %}{% endif %}
+              {% for d in cell_deductions %}
+                <div class="mb-1 p-1 rounded bg-rose-50 border border-rose-100 text-rose-800">
+                  <div class="font-bold">−{{ d.amount }} (D) · {{ d.student_surname or '' }} {{ d.student_name }}</div>
+                  <div class="text-[10px]">хассан: {{ (d.teacher_surname or '') }} {{ d.teacher_name or 'багш' }}</div>
+                  <div class="text-[10px] text-slate-600">{{ d.date }} · {{ d.note or 'Тайлбар байхгүй' }}</div>
+                  {% if d.photo_path %}
+                    <a href="/discipline/photo/{{ d.photo_path }}" target="_blank" class="inline-block mt-1">
+                      <img src="/discipline/photo/{{ d.photo_path }}" alt="Баримт" class="h-10 w-10 object-cover rounded border">
+                    </a>
+                  {% endif %}
+                </div>
+              {% endfor %}
             </td>
           {% endfor %}
         </tr>
         {% endfor %}
       </tbody>
     </table>
+  </div>
+
+  <div class="bg-white p-5 rounded-2xl border">
+    <div class="flex items-center justify-between gap-3 mb-4">
+      <div>
+        <h2 class="font-bold text-slate-800">Оноо хасалтын баримтууд (D-criteria)</h2>
+        <p class="text-xs text-slate-500">Хэнээс, хэн хассан, яагаад, хэдэн оноо — тайлбар болон зургийн хамт.</p>
+      </div>
+      <span class="text-lg font-black text-rose-700">−{{ deduction_total }}</span>
+    </div>
+    {% if deductions %}
+      <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {% for d in deductions %}
+          <div class="p-3 rounded-xl border border-rose-100 bg-rose-50/60 text-xs space-y-1">
+            <div class="font-bold text-rose-700">−{{ d.amount }} · {{ d.student_surname or '' }} {{ d.student_name }}</div>
+            <div>{{ weekdays[d.weekday] }}{% if d.period %} · {{ d.period }}-р цаг{% endif %} · {{ d.date }}</div>
+            <div>Хассан багш: {{ (d.teacher_surname or '') }} {{ d.teacher_name or 'тодорхойлогдоогүй' }}</div>
+            <div class="text-slate-600">{{ d.note or 'Тайлбар байхгүй' }}</div>
+            {% if d.photo_path %}
+              <a href="/discipline/photo/{{ d.photo_path }}" target="_blank">
+                <img src="/discipline/photo/{{ d.photo_path }}" alt="Баримт" class="h-20 w-20 object-cover rounded-lg border mt-1">
+              </a>
+            {% else %}
+              <div class="text-amber-700">Зураг байхгүй</div>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="text-sm text-slate-400">Энэ улиралд оноо хасалт бүртгэгдээгүй.</p>
+    {% endif %}
   </div>
 
   <form method="POST" action="/teacher/timetable/generate" class="bg-white p-4 rounded-2xl border flex items-center gap-3">

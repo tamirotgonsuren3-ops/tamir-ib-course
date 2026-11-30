@@ -45,8 +45,14 @@
     </div>
   {% endif %}
   {% if feedback.get('dictation_match') %}
+    {% set dm = feedback.dictation_match %}
     <div class="bg-white p-5 rounded-2xl border text-sm">
-      Жишигтэй нийцэл: <b>{{ feedback.dictation_match.get('similarity', 0) }}</b> — мэдээлэл зорилготой.
+      {% if dm.get('accuracy') is not none %}
+        D — зөв бичсэн: <b class="text-lg">{{ dm.get('accuracy') }}%</b> · оноо <b class="text-lg">{{ dm.get('points', 0) }}/4</b>
+        <p class="text-xs text-slate-500 mt-1">60–69% → 1, 70–79% → 2, 80–89% → 3, 90–100% → 4.</p>
+      {% else %}
+        {{ dm.get('note', '') }}
+      {% endif %}
     </div>
   {% endif %}
   {% if feedback.get('paste_suspected') %}
@@ -69,6 +75,10 @@
           {% for f in files %}<li><a class="text-indigo-700 hover:underline" href="/ib-exam/file/{{ f.path }}" target="_blank">📎 {{ f.filename }}</a></li>{% endfor %}
         </ul>
       {% else %}<div class="text-xs text-slate-400 mt-1">—</div>{% endif %}
+      {% if answers.get('creative_text') %}
+        <div class="text-xs font-bold text-slate-500 mt-3">Бичсэн тайлбар</div>
+        <div class="whitespace-pre-wrap text-xs mt-1">{{ answers.get('creative_text') }}</div>
+      {% endif %}
     </div>
     <div>
       <div class="text-xs font-bold text-slate-500">C — Англи эх / Монгол орчуулга</div>

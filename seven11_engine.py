@@ -1,0 +1,322 @@
+"""Deterministic Seven11 convenience-store data-analysis exam engine.
+
+The teacher creates an exam with parameters; the engine generates the sales CSV,
+computes every correct answer once and stores it with the exam.  When a student
+submits answers we only compare them against the stored answer object — the
+3000-row CSV is never re-read or re-aggregated at submission time.
+"""
+
+import csv
+import hashlib
+import io
+import json
+import re
+from typing import Mapping
+
+CRITERIA = ("A", "B", "C", "D")
+MAX_PER_CRITERION = 7
+MAX_TOTAL = 28
+MONTH_COUNT = 12
+INTEGER_RE = re.compile(r"^-?\d+$")
+
+DEFAULTS = {
+    "branch_count": 8,
+    "company_count": 4,
+    "product_count": 4,
+    "row_count": 3000,
+    "price_min": 5000,
+    "price_max": 50000,
+    "tax_rate": 15,
+    "mistakes_allowed": 2,
+    "time_limit_minutes": 60,
+}
+
+
+def normalize_params(raw: Mapping | None = None) -> dict:
+    """Clamp teacher form values into safe generator parameters."""
+    raw = dict(raw or {})
+
+    def number(key, default, low, high):
+        try:
+            value = int(str(raw.get(key, default)).strip())
+        except (TypeError, ValueError):
+            value = int(default)
+        return max(low, min(high, value))
+
+    params = {
+        "branch_count": number("branch_count", 8, 1, 20),
+        "company_count": number("company_count", 4, 1, 6),
+        "product_count": number("product_count", 4, 1, 6),
+        "row_count": number("row_count", 3000, 100, 20000),
+        "price_min": number("price_min", 5000, 100, 10_000_000),
+        "price_max": number("price_max", 50000, 100, 10_000_000),
+        "tax_rate": number("tax_rate", 15, 0, 100),
+        "mistakes_allowed": number("mistakes_allowed", 2, 0, 10),
+        "time_limit_minutes": number("time_limit_minutes", 60, 5, 600),
+    }
+    if params["price_max"] < params["price_min"]:
+        params["price_max"] = params["price_min"]
+    return params
+
+
+def _seed(params: dict, exam_id: int = 0) -> int:
+    payload = json.dumps(params, sort_keys=True) + "|" + str(exam_id)
+    return int.from_bytes(hashlib.sha256(payload.encode("utf-8")).digest()[:8], "big")
+
+
+def names_for(params: dict) -> tuple[list[str], list[str], list[str]]:
+    companies = [f"Company {chr(65 + i)}" for i in range(params["company_count"])]
+    products = [f"Product {i + 1}" for i in range(params["product_count"])]
+    branches = [f"Branch {i + 1}" for i in range(params["branch_count"])]
+    return companies, products, branches
+
+
+def generate_exam_data(params: dict, exam_id: int = 0) -> dict:
+    """Generate the CSV and all correct answers in one deterministic pass."""
+    import random
+
+    params = normalize_params(params)
+    rng = random.Random(_seed(params, exam_id))
+    companies, products, branches = names_for(params)
+    prices = [
+        rng.randint(params["price_min"], params["price_max"])
+        for _ in products
+    ]
+
+    units = [[0 for _ in products] for _ in companies]
+    revenue = [[0 for _ in products] for _ in companies]
+    month_revenue = [0] * (MONTH_COUNT + 1)
+    rows = []
+    for index in range(1, params["row_count"] + 1):
+        month = rng.randint(1, MONTH_COUNT)
+        ci = rng.randrange(len(companies))
+        pi = rng.randrange(len(products))
+        qty = rng.randint(1, 20)
+        amount = qty * prices[pi]
+        units[ci][pi] += qty
+        revenue[ci][pi] += amount
+        month_revenue[month] += amount
+        rows.append([
+            index, month, branches[rng.randrange(len(branches))],
+            companies[ci], products[pi], prices[pi], qty, amount,
+        ])
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Row", "Month", "Branch", "Company", "Product", "UnitPrice", "Qty", "Revenue"])
+    writer.writerows(rows)
+
+    total_revenue = sum(sum(line) for line in revenue)
+    tax_total = int(round(total_revenue * params["tax_rate"] / 100.0))
+    company_totals = [sum(line) for line in revenue]
+    product_totals = [
+        sum(revenue[ci][pi] for ci in range(len(companies)))
+        for pi in range(len(products))
+    ]
+    correct = {
+        "params": params,
+        "companies": companies,
+        "products": products,
+        "branches": branches,
+        "prices": prices,
+        "units": units,
+        "revenue": revenue,
+        "company_totals": company_totals,
+        "product_totals": product_totals,
+        "month_totals": month_revenue[1:],
+        "total_revenue": total_revenue,
+        "tax_total": tax_total,
+        "best_company": max(range(len(companies)), key=lambda i: (company_totals[i], -i)),
+        "worst_company": min(range(len(companies)), key=lambda i: (company_totals[i], i)),
+        "best_product": max(range(len(products)), key=lambda i: (product_totals[i], -i)),
+        "worst_product": min(range(len(products)), key=lambda i: (product_totals[i], i)),
+        "best_month": max(range(1, MONTH_COUNT + 1), key=lambda m: (month_revenue[m], -m)),
+        "worst_month": min(range(1, MONTH_COUNT + 1), key=lambda m: (month_revenue[m], m)),
+    }
+    return {"csv_text": buf.getvalue(), "correct": correct, "row_count": len(rows)}
+
+
+def field_specs(correct: dict) -> list[dict]:
+    """Ordered answer fields shared by the student form, feedback and scoring."""
+    specs = []
+    companies = correct.get("companies", [])
+    products = correct.get("products", [])
+    units = correct.get("units", [])
+    revenue = correct.get("revenue", [])
+    for ci, company in enumerate(companies):
+        for pi, product in enumerate(products):
+            specs.append({
+                "key": f"units_{ci}_{pi}",
+                "label": f"{company} · {product} — зарагдсан ширхэг",
+                "group": "numeric", "correct": int(units[ci][pi]),
+            })
+    for ci, company in enumerate(companies):
+        for pi, product in enumerate(products):
+            specs.append({
+                "key": f"revenue_{ci}_{pi}",
+                "label": f"{company} · {product} — орлого (₮)",
+                "group": "numeric", "correct": int(revenue[ci][pi]),
+            })
+    specs.append({
+        "key": "tax_total", "label": f"Жилийн татвар ({correct['params']['tax_rate']}%) — ₮",
+        "group": "numeric", "correct": int(correct["tax_total"]),
+    })
+    choices = [
+        ("best_company", "Хамгийн ашигтай компани", companies),
+        ("worst_company", "Хамгийн ашиггүй компани", companies),
+        ("best_product", "Хамгийн ашигтай бараа", products),
+        ("worst_product", "Хамгийн ашиггүй бараа", products),
+    ]
+    for key, label, options in choices:
+        specs.append({
+            "key": key, "label": label, "group": "choice",
+            "correct": int(correct[key]),
+            "options": [{"value": i, "label": name} for i, name in enumerate(options)],
+        })
+    months = [{"value": m, "label": f"{m}-р сар"} for m in range(1, MONTH_COUNT + 1)]
+    for key, label in (("best_month", "Хамгийн ашигтай сар"),
+                       ("worst_month", "Хамгийн ашиггүй сар")):
+        specs.append({
+            "key": key, "label": label, "group": "choice",
+            "correct": int(correct[key]), "options": months,
+        })
+    return specs
+
+
+def normalize_answer(value, group: str = "numeric") -> int | None:
+    """Accept integers only; reject decimals, text and empty values."""
+    text = str(value if value is not None else "").strip().replace(" ", "").replace(",", "")
+    if not INTEGER_RE.match(text):
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def score_answers(answers: Mapping, correct: dict) -> dict:
+    """Compare submitted answers with the precomputed correct answer object."""
+    specs = field_specs(correct)
+    wrong_fields, invalid_fields = [], []
+    numeric_correct = numeric_total = 0
+    choice_correct = choice_total = 0
+    for spec in specs:
+        parsed = normalize_answer(answers.get(spec["key"]), spec["group"])
+        if parsed is None:
+            invalid_fields.append(spec["key"])
+            wrong_fields.append(spec["key"])
+            is_right = False
+        else:
+            is_right = parsed == spec["correct"]
+            if not is_right:
+                wrong_fields.append(spec["key"])
+        if spec["group"] == "numeric":
+            numeric_total += 1
+            numeric_correct += int(is_right)
+        else:
+            choice_total += 1
+            choice_correct += int(is_right)
+    total = len(specs)
+    right = numeric_correct + choice_correct
+    accuracy = int(right * 100 / total) if total else 0  # floor, so 60.9 -> 60
+    return {
+        "correct_fields": right, "total_fields": total, "accuracy": accuracy,
+        "wrong_fields": wrong_fields, "invalid_fields": invalid_fields,
+        "numeric_correct": numeric_correct, "numeric_total": numeric_total,
+        "choice_correct": choice_correct, "choice_total": choice_total,
+        "all_correct": right == total,
+    }
+
+
+def d_points(accuracy) -> int:
+    """Correction-based IB 1-7 band (lower-inclusive, gaps resolved by floor)."""
+    try:
+        percent = int(accuracy)
+    except (TypeError, ValueError):
+        return 0
+    if percent >= 97:
+        return 7
+    if percent >= 93:
+        return 6
+    if percent >= 84:
+        return 5
+    if percent >= 72:
+        return 4
+    if percent >= 61:
+        return 3
+    if percent >= 50:
+        return 2
+    if percent >= 0:
+        return 1
+    return 0
+
+
+def criteria_from(final_score: dict, best_accuracy, downloads: Mapping | None,
+                  allow_script: bool, attempts_made: int | None = None) -> dict:
+    """A: interpretation, B: resource use, C: calculations, D: corrections."""
+    downloads = dict(downloads or {})
+    has_csv = bool(downloads.get("csv"))
+    has_script = bool(downloads.get("script"))
+    if allow_script:
+        b_points = 7 if has_csv and has_script else 5 if has_csv else 3 if has_script else 0
+    else:
+        b_points = 7 if has_csv else 0
+
+    def scaled(correct, total):
+        return round(correct * MAX_PER_CRITERION / total) if total else 0
+
+    a_points = scaled(final_score.get("choice_correct", 0), final_score.get("choice_total", 0))
+    c_points = scaled(final_score.get("numeric_correct", 0), final_score.get("numeric_total", 0))
+    d = 0 if attempts_made == 0 else d_points(best_accuracy)
+    total = a_points + b_points + c_points + d
+    return {
+        "criteria": {"A": a_points, "B": b_points, "C": c_points, "D": d},
+        "total_score": total,
+        "ib_score": round(total / 4, 1),
+        "final_100": round(total / MAX_TOTAL * 100, 1),
+        "correct_fields": final_score.get("correct_fields", 0),
+        "total_fields": final_score.get("total_fields", 0),
+        "best_accuracy": best_accuracy,
+    }
+
+
+def build_sample_script(correct: dict, csv_filename: str = "seven11_sales.csv") -> str:
+    """A runnable starting point students can edit; reads the downloaded CSV."""
+    params = correct.get("params", DEFAULTS)
+    return f'''#!/usr/bin/env python3
+"""Seven11 sales analysis — sample skeleton. Edit and run with the CSV next to it."""
+import csv
+from collections import defaultdict
+
+CSV_FILE = {csv_filename!r}
+TAX_RATE = {params.get("tax_rate", 15)}  # percent
+
+units = defaultdict(int)      # (company, product) -> pieces
+revenue = defaultdict(int)    # (company, product) -> tugrik
+company = defaultdict(int)
+product = defaultdict(int)
+month = defaultdict(int)
+
+with open(CSV_FILE, newline="", encoding="utf-8-sig") as handle:
+    for row in csv.DictReader(handle):
+        c, p = row["Company"], row["Product"]
+        amount = int(row["Qty"]) * int(row["UnitPrice"])
+        units[(c, p)] += int(row["Qty"])
+        revenue[(c, p)] += amount
+        company[c] += amount
+        product[p] += amount
+        month[int(row["Month"])] += amount
+
+total = sum(company.values())
+print("Company totals:", dict(company))
+print("Product totals:", dict(product))
+print("Best company:", max(company, key=company.get))
+print("Worst company:", min(company, key=company.get))
+print("Best product:", max(product, key=product.get))
+print("Worst product:", min(product, key=product.get))
+print("Best month:", max(month, key=month.get))
+print("Worst month:", min(month, key=month.get))
+print("Total revenue:", total)
+print("Annual tax:", round(total * TAX_RATE / 100))
+# TODO: fill in every company x product units and revenue value in the exam form.
+'''

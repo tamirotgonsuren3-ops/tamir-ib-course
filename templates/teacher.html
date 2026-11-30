@@ -38,12 +38,17 @@
     <a href="/teacher/term-grades" class="bg-white p-4 rounded-2xl border shadow-sm hover:border-indigo-300 transition">
       <div class="text-2xl">🏆</div>
       <div class="font-bold text-sm mt-1">Улирлын дүн</div>
-      <div class="text-xs text-slate-500">8 ба 100 оноо, засах боломжтой</div>
+      <div class="text-xs text-slate-500">IB шалгалт + сахилгын хасалт · IB/100</div>
     </a>
     <a href="/teacher/ib-exam" class="bg-white p-4 rounded-2xl border shadow-sm hover:border-purple-300 transition">
       <div class="text-2xl">🧩</div>
       <div class="font-bold text-sm mt-1">IB шалгалт (4 хэсэг)</div>
       <div class="text-xs text-slate-500">A–D, тус бүр 4 оноо · {{ ib_exams|length }} шалгалт</div>
+    </a>
+    <a href="/teacher/seven11" class="bg-white p-4 rounded-2xl border shadow-sm hover:border-emerald-300 transition">
+      <div class="text-2xl">🏪</div>
+      <div class="font-bold text-sm mt-1">Seven11 өгөгдөл</div>
+      <div class="text-xs text-slate-500">3000 мөр CSV · хадгалсан зөв хариулт · {{ seven11_exams|length }} шалгалт</div>
     </a>
     <a href="/teacher/attendance" class="bg-white p-4 rounded-2xl border shadow-sm hover:border-indigo-300 transition">
       <div class="text-2xl">🗓️</div>
@@ -59,11 +64,6 @@
       <div class="text-2xl">🌟</div>
       <div class="font-bold text-sm mt-1">Сахилга / Урамшуулал</div>
       <div class="text-xs text-slate-500">Идэвхтэй сурагчид оноо нэмэх</div>
-    </a>
-    <a href="/teacher/scoring" class="bg-white p-4 rounded-2xl border shadow-sm hover:border-rose-300 transition">
-      <div class="text-2xl">📊</div>
-      <div class="font-bold text-sm mt-1">Нийт оноо</div>
-      <div class="text-xs text-slate-500">Даалгавар + ирц + сахилга</div>
     </a>
   </div>
 
@@ -117,7 +117,7 @@
       <h3 class="text-md font-bold">Нийтлэгдсэн Хичээл & Шалгалтууд</h3>
       <div class="flex items-center gap-4">
         <a href="/teacher/homework" class="text-sm font-semibold text-indigo-700 hover:underline">Гэрийн даалгавар →</a>
-        <a href="/scores" class="text-sm font-semibold text-teal-700 hover:underline">Дүн харах →</a>
+        <a href="/teacher/term-grades" class="text-sm font-semibold text-teal-700 hover:underline">Улирлын дүн харах →</a>
       </div>
     </div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">

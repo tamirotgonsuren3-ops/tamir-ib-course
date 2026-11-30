@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-xl mx-auto mt-6">
+  <div class="bg-white p-8 rounded-2xl shadow-xl border border-slate-100">
+    <h2 class="text-2xl font-bold text-center text-[#714B67] mb-2">Камераар нэвтрэх</h2>
+    <p class="text-xs text-slate-500 text-center mb-6">Өөрийн царайг камерт харуулж, сурагчийн эрхээр нэвтэрнэ үү.</p>
+
+    {% if not face_ready %}
+      <div class="mb-4 p-3 rounded-lg bg-amber-50 text-amber-900 text-sm">
+        Царай таних загвар одоогоор ашиглах боломжгүй байна. Нууц үгээр нэвтэрнэ үү.
+      </div>
+    {% endif %}
+    {% set err = request.query_params.get('error') %}
+    {% if err %}
+      <div class="mb-4 p-3 rounded-lg bg-rose-50 text-rose-800 text-sm">
+        {% if err == 'nomatch' %}Царай танигдсангүй. Багш таны зургийг сургасан эсэхийг шалгана уу.%}
+        {% elif err == 'invalid' %}Зураг авахад алдаа гарлаа. Дахин оролдоно уу.{% else %}Нэвтрэхэд алдаа гарлаа.{% endif %}
+      </div>
+    {% endif %}
+
+    <div class="relative bg-slate-900 rounded-xl overflow-hidden aspect-video flex items-center justify-center">
+      <video id="faceVideo" autoplay playsinline muted class="w-full h-full object-cover"></video>
+      <div id="cameraHint" class="absolute text-white text-sm bg-black/50 px-3 py-1 rounded-lg">Камер асааж байна...</div>
+    </div>
+    <canvas id="faceCanvas" class="hidden"></canvas>
+
+    <form id="faceForm" action="/login/face" method="POST" class="mt-5">
+      <input type="hidden" name="image" id="faceImage">
+      <button type="button" onclick="captureFace()" class="w-full py-2.5 bg-[#714B67] text-white font-semibold rounded-xl hover:bg-[#5b3c53] transition">
+        Зураг аваад нэвтрэх
+      </button>
+    </form>
+    <p class="mt-4 text-center text-xs text-slate-500">
+      <a href="/login" class="text-[#714B67] font-semibold hover:underline">← Нууц үгээр нэвтрэх</a>
+    </p>
+  </div>
+</div>
+<script>
+  const video = document.getElementById('faceVideo');
+  const hint = document.getElementById('cameraHint');
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
+    .then(function (stream) {
+      video.srcObject = stream;
+      hint.style.display = 'none';
+    })
+    .catch(function () {
+      hint.textContent = 'Камерт хандах боломжгүй байна (HTTPS эсвэл localhost шаардлагатай).';
+    });
+
+  function captureFace() {
+    if (!video.videoWidth) { alert('Камер бэлэн биш байна.'); return; }
+    const canvas = document.getElementById('faceCanvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    document.getElementById('faceImage').value = canvas.toDataURL('image/jpeg', 0.92);
+    document.getElementById('faceForm').submit();
+  }
+</script>
+{% endblock %}
