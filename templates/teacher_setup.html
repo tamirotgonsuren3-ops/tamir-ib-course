@@ -8,7 +8,7 @@
   </div>
 
   <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-center">
-    {% for label, key in [('Анги','grades'), ('Улирал','terms'), ('Хичээл','lessons'), ('Unit plan','unit_plans'), ('Хуваарь','timetable'), ('Хичээлийн өдөр','sessions'), ('Data analysis','assignments')] %}
+    {% for label, key in [('Анги','grades'), ('Улирал','terms'), ('Хичээл','lessons'), ('Unit plan','unit_plans'), ('Хуваарь','timetable'), ('Хичээлийн өдөр','sessions'), ('Seven11','assignments')] %}
       <div class="bg-white rounded-xl border p-3">
         <div class="text-2xl font-black text-[#714B67]">{{ counts[key] }}</div>
         <div class="text-xs text-slate-500">{{ label }}</div>
@@ -25,7 +25,7 @@
       ('/teacher/timetable', '🗓️', 'Хичээлийн хуваарь', 'Календар дээр долоо хоног/цаг, засах'),
       ('/teacher/setup/attendance-config', '✅', 'Ирцийн оноо', 'Улиралд оноох нийт оноо, ATL, засах'),
       ('/teacher/sessions', '🧾', 'Хичээлийн өдөр', 'Ирц, A-D шалгуур, сахилга, засах'),
-      ('/teacher/data-analysis', '📊', 'Data analysis даалгавар', 'CSV жишээ, Word тайлан, AI үнэлгээ, засах'),
+      ('/teacher/seven11', '🏪', 'Seven11 борлуулалтын шалгалт', '8 салбар · 4 компани · 3000 мөр · зөв хариулт'),
       ('/teacher/term-grades', '🏆', 'Улирлын дүн', '8 ба 100 оноо, багш засах'),
       ('/teacher/data-transfer', '📥', 'Өгөгдөл CSV', 'Сурагч, шалгалт, улирлын дүн экспорт/импорт')
     ] %}

@@ -18,7 +18,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from quiz_engine import generate_quiz, score_quiz
-from data_analysis_engine import grade_document, extract_docx
 from homework_engine import (
     grade_submission,
     grade_fixed_answer,
@@ -785,10 +784,11 @@ def _session_ids(db: sqlite3.Connection, term_id: int, lesson_id: int, grade_id:
 
 def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
                           lesson_id: int, grade_id: int) -> dict:
-    """Term mark = average of the term's 4-part IB exams, with discipline points off Criterion D.
+    """Term mark = average of the term's IB and Seven11 exams, with discipline points off D.
 
-    Attendance, homework, data-analysis and classic quiz scores are deliberately not
-    part of the term mark. Multiple exams in the same term are averaged per criterion.
+    IB criteria are 0-4; Seven11 criteria are 0-7 and are normalised to 0-4 before
+    averaging, so every exam has equal weight. Attendance, homework and classic
+    quizzes are still excluded.
     """
     term = db.execute("SELECT start_date, end_date FROM academic_terms WHERE id = ?", (term_id,)).fetchone()
     term_start = (term["start_date"] if term else "") or "0000-01-01"
@@ -827,10 +827,61 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
             "criteria": per_exam, "total": round(sum(per_exam.values()), 1),
         })
 
-    exam_count = len(exams)
+    # Seven11 data-analysis exams use the same term / lesson / grade window.
+    # Their criteria are 0-7, so normalise to the IB exam's 0-4 per criterion.
+    seven11_rows = db.execute(
+        """SELECT e.id AS exam_id, e.title, s.criteria_json, s.total_score, s.ib_score
+           FROM seven11_submissions s
+           JOIN seven11_exams e ON e.id = s.exam_id
+           WHERE s.student_id = ?
+             AND s.status = 'graded'
+             AND s.submitted_at IS NOT NULL
+             AND date(s.submitted_at, 'unixepoch') >= ? AND date(s.submitted_at, 'unixepoch') <= ?
+             AND (e.lesson_id IS NULL OR e.lesson_id = 0 OR e.lesson_id = ?)
+             AND (e.grade IS NULL OR e.grade = '' OR lower(e.grade) = lower(?))
+           ORDER BY s.submitted_at, s.id""",
+        (student_id, term_start, term_end, lesson_id, grade_name),
+    ).fetchall()
+    seven11_exams = []
+    seven11_total_sum = 0.0
+    for row in seven11_rows:
+        saved = _load_json_object(row["criteria_json"])
+        raw, per_exam = {}, {}
+        for letter in CRITERION_LETTERS:
+            try:
+                points = max(0.0, min(7.0, float(saved.get(letter, 0) or 0)))
+            except (TypeError, ValueError):
+                points = 0.0
+            raw[letter] = points
+            per_exam[letter] = round(points * 4.0 / 7.0, 2)
+            criteria_total[letter] += per_exam[letter]
+        total_score = round(sum(raw.values()), 2)
+        seven11_total_sum += total_score
+        seven11_exams.append({
+            "id": row["exam_id"], "title": row["title"],
+            "criteria": raw, "normalized": per_exam, "total": total_score,
+            "ib": round(total_score / 4.0, 1),
+            "final_100": round(total_score / 28.0 * 100.0, 1),
+        })
+
+    ib_exam_count = len(exams)
+    seven11_exam_count = len(seven11_exams)
+    exam_count = ib_exam_count + seven11_exam_count
     criteria_avg = {
         letter: round(criteria_total[letter] / exam_count, 2) if exam_count else 0.0
         for letter in CRITERION_LETTERS
+    }
+    ib_avg_total = round(sum(exam["total"] for exam in exams) / ib_exam_count, 2) if ib_exam_count else 0.0
+    seven11_avg_total = round(seven11_total_sum / seven11_exam_count, 2) if seven11_exam_count else 0.0
+    ib_component = {
+        "count": ib_exam_count, "avg_total": ib_avg_total,
+        "ib": round(ib_avg_total / 2.0, 1),
+        "final_100": ib_exam_to_100(ib_avg_total),
+    }
+    seven11_component = {
+        "count": seven11_exam_count, "avg_total": seven11_avg_total,
+        "ib": round(seven11_avg_total / 4.0, 1),
+        "final_100": round(seven11_avg_total / 28.0 * 100.0, 1),
     }
 
     # Discipline evidence inside the term. Attendance-generated records are excluded:
@@ -890,6 +941,11 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
         "sessions": len(sessions),
         "exam_count": exam_count,
         "exams": exams,
+        "ib_exam_count": ib_exam_count,
+        "seven11_exam_count": seven11_exam_count,
+        "ib_component": ib_component,
+        "seven11_component": seven11_component,
+        "seven11_exams": seven11_exams,
         "criteria_avg": criteria_avg,
         "criteria_final": criteria_final,
         "criteria_letters": CRITERION_LETTERS,
@@ -3262,7 +3318,7 @@ def _setup_counts(db: sqlite3.Connection) -> dict:
     for key, table in (
         ("grades", "grades"), ("terms", "academic_terms"), ("lessons", "lessons"),
         ("unit_plans", "ib_unit_plans"), ("timetable", "lesson_timetables"),
-        ("sessions", "lesson_sessions"), ("assignments", "data_analysis_assignments"),
+        ("sessions", "lesson_sessions"), ("assignments", "seven11_exams"),
     ):
         counts[key] = db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
     return counts
@@ -4149,388 +4205,20 @@ async def teacher_session_grading_save(session_id: int, request: Request,
     return RedirectResponse(f"/teacher/sessions/{session_id}?saved=1", status_code=status.HTTP_302_FOUND)
 
 
-# --- DATA ANALYSIS: AI SHALGALT ---
+# --- DATA ANALYSIS HUUDAS HASHIRLAJ, SEVEN11 RUU SHILJIILGESEN ---
 
-def _grade_da_in_background(submission_id: int):
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    try:
-        row = conn.execute(
-            """SELECT ds.*, a.title, a.description, a.max_score, a.csv_path, a.provider, a.model,
-                      u.gemini_api_key, u.deepseek_api_key
-               FROM data_analysis_submissions ds
-               JOIN data_analysis_assignments a ON a.id = ds.assignment_id
-               LEFT JOIN users u ON u.id = a.created_by
-               WHERE ds.id = ?""",
-            (submission_id,),
-        ).fetchone()
-        if not row:
-            return
-        provider = (row["provider"] or "gemini").strip()
-        api_key = row["gemini_api_key"] if provider == "gemini" else row["deepseek_api_key"]
-        csv_sample = ""
-        if row["csv_path"]:
-            csv_full = os.path.join(UPLOAD_CSV, row["csv_path"])
-            if os.path.exists(csv_full):
-                with open(csv_full, "r", encoding="utf-8", errors="ignore") as handle:
-                    csv_sample = handle.read()[:6000]
-        result = grade_document(
-            {
-                "title": row["title"], "description": row["description"],
-                "max_score": row["max_score"],
-            },
-            os.path.join(UPLOAD_DOCX, row["docx_path"]),
-            provider, api_key, row["model"] or "", csv_sample,
-        )
-        conn.execute(
-            """UPDATE data_analysis_submissions
-               SET status = 'graded', score = ?, ib_score = ?, criteria_json = ?, feedback = ?,
-                   graded_at = ?, error = NULL WHERE id = ?""",
-            (result["score"], result["ib_total"],
-             json.dumps(result["criteria"], ensure_ascii=False), result["feedback"],
-             int(time.time()), submission_id),
-        )
-    except Exception as exc:
-        conn.execute(
-            "UPDATE data_analysis_submissions SET status = 'error', error = ? WHERE id = ?",
-            (f"AI шалгах үед алдаа гарлаа: {exc}", submission_id),
-        )
-    finally:
-        conn.commit()
-        conn.close()
-
-
-@app.get("/teacher/data-analysis", response_class=HTMLResponse)
-def teacher_data_analysis_page(
-    request: Request, term_id: Optional[int] = None, grade_id: Optional[int] = None,
-    user: dict = Depends(get_current_user), db: sqlite3.Connection = Depends(get_db),
-):
+@app.get("/teacher/data-analysis")
+def teacher_data_analysis_legacy(user: dict = Depends(get_current_user)):
     if not user or user["role"] != "teacher":
         return RedirectResponse("/login")
-    terms, grades = _all_terms(db), _all_grades(db)
-    selected_term = term_id or next((t["id"] for t in terms if t["is_active"]), terms[0]["id"] if terms else 0)
-    selected_grade = grade_id or next((g["id"] for g in grades if g["is_active"]), grades[0]["id"] if grades else 0)
-    where, params = "a.term_id = ?", [selected_term]
-    if selected_grade:
-        where += " AND a.grade_id = ?"
-        params.append(selected_grade)
-    assignments = []
-    for row in db.execute(
-        f"""SELECT a.*, l.title as lesson_title, g.name as grade_name, t.name as term_name,
-                   p.title as unit_title,
-                   (SELECT COUNT(*) FROM data_analysis_submissions s WHERE s.assignment_id = a.id) as total_subs,
-                   (SELECT COUNT(*) FROM data_analysis_submissions s
-                    WHERE s.assignment_id = a.id AND s.status = 'graded') as graded_subs
-            FROM data_analysis_assignments a
-            JOIN lessons l ON l.id = a.lesson_id JOIN grades g ON g.id = a.grade_id
-            JOIN academic_terms t ON t.id = a.term_id
-            LEFT JOIN ib_unit_plans p ON p.id = a.unit_plan_id
-            WHERE {where} ORDER BY a.id DESC""",
-        params,
-    ).fetchall():
-        assignments.append(dict(row))
-    lessons = [dict(r) for r in db.execute(
-        """SELECT DISTINCT l.id, l.title FROM lessons l
-           JOIN lesson_grades lg ON lg.lesson_id = l.id WHERE lg.grade_id = ? ORDER BY l.title""",
-        (selected_grade,),
-    ).fetchall()]
-    return templates.TemplateResponse(
-        request=request, name="teacher_data_analysis.html",
-        context={
-            "user": user, "terms": terms, "grades": grades, "lessons": lessons,
-            "assignments": assignments, "selected_term": selected_term,
-            "selected_grade": selected_grade,
-            "unit_plans": [dict(r) for r in db.execute(
-                "SELECT id, title, lesson_id FROM ib_unit_plans ORDER BY id DESC"
-            ).fetchall()],
-        },
-    )
+    return RedirectResponse("/teacher/seven11", status_code=status.HTTP_302_FOUND)
 
 
-@app.post("/teacher/data-analysis")
-async def teacher_data_analysis_create(request: Request, user: dict = Depends(get_current_user),
-                                       db: sqlite3.Connection = Depends(get_db)):
-    if not user or user["role"] != "teacher":
-        raise HTTPException(status_code=403)
-    form = await request.form()
-    title = str(form.get("title") or "").strip()
-    if not title:
-        return RedirectResponse("/teacher/data-analysis?error=missing_title", status_code=status.HTTP_302_FOUND)
-    csv_path = None
-    csv_file = form.get("csv_file")
-    if _is_upload(csv_file) and csv_file.filename:
-        csv_path = _safe_upload_name(csv_file.filename, f"csv_{user['id']}", {".csv", ".txt"})
-        if not csv_path:
-            return RedirectResponse("/teacher/data-analysis?error=invalid_csv", status_code=status.HTTP_302_FOUND)
-        with open(os.path.join(UPLOAD_CSV, csv_path), "wb") as buf:
-            shutil.copyfileobj(csv_file.file, buf)
-    term_id = _parse_int(form.get("term_id"), 0)
-    grade_id = _parse_int(form.get("grade_id"), 0)
-    db.execute(
-        """INSERT INTO data_analysis_assignments
-           (term_id, lesson_id, grade_id, unit_plan_id, title, description, max_score, csv_path,
-            due_date, provider, model, created_by, created_at, is_active)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
-        (
-            term_id, _parse_int(form.get("lesson_id"), 0), grade_id,
-            _parse_int(form.get("unit_plan_id"), 0) or None,
-            title, str(form.get("description") or "").strip(),
-            _parse_int(form.get("max_score"), 20, 1, 1000), csv_path,
-            _normalize_date(str(form.get("due_date") or "")),
-            str(form.get("provider") or "gemini").strip(),
-            str(form.get("model") or "").strip(), user["id"], int(time.time()),
-        ),
-    )
-    db.commit()
-    return RedirectResponse("/teacher/data-analysis?created=1", status_code=status.HTTP_302_FOUND)
-
-
-@app.post("/teacher/data-analysis/{assignment_id}/edit")
-async def teacher_data_analysis_edit(assignment_id: int, request: Request,
-                                     user: dict = Depends(get_current_user),
-                                     db: sqlite3.Connection = Depends(get_db)):
-    if not user or user["role"] != "teacher":
-        raise HTTPException(status_code=403)
-    if not db.execute("SELECT 1 FROM data_analysis_assignments WHERE id = ?", (assignment_id,)).fetchone():
-        raise HTTPException(status_code=404)
-    form = await request.form()
-    title = str(form.get("title") or "").strip()
-    if not title:
-        return RedirectResponse("/teacher/data-analysis?error=missing_title", status_code=status.HTTP_302_FOUND)
-    csv_path = None
-    csv_file = form.get("csv_file")
-    if _is_upload(csv_file) and csv_file.filename:
-        csv_path = _safe_upload_name(csv_file.filename, f"csv_{user['id']}", {".csv", ".txt"})
-        if not csv_path:
-            return RedirectResponse("/teacher/data-analysis?error=invalid_csv", status_code=status.HTTP_302_FOUND)
-        with open(os.path.join(UPLOAD_CSV, csv_path), "wb") as buf:
-            shutil.copyfileobj(csv_file.file, buf)
-    sql = """UPDATE data_analysis_assignments
-             SET term_id = ?, lesson_id = ?, grade_id = ?, unit_plan_id = ?, title = ?, description = ?,
-                 max_score = ?, due_date = ?, provider = ?, model = ?"""
-    params = [
-        _parse_int(form.get("term_id"), 0), _parse_int(form.get("lesson_id"), 0),
-        _parse_int(form.get("grade_id"), 0), _parse_int(form.get("unit_plan_id"), 0) or None,
-        title, str(form.get("description") or "").strip(),
-        _parse_int(form.get("max_score"), 20, 1, 1000),
-        _normalize_date(str(form.get("due_date") or "")),
-        str(form.get("provider") or "gemini").strip(), str(form.get("model") or "").strip(),
-    ]
-    if csv_path:
-        sql += ", csv_path = ?"
-        params.append(csv_path)
-    sql += " WHERE id = ?"
-    params.append(assignment_id)
-    db.execute(sql, params)
-    db.commit()
-    return RedirectResponse("/teacher/data-analysis?updated=1", status_code=status.HTTP_302_FOUND)
-
-
-@app.get("/teacher/data-analysis/{assignment_id}", response_class=HTMLResponse)
-def teacher_data_analysis_detail(assignment_id: int, request: Request,
-                                 user: dict = Depends(get_current_user),
-                                 db: sqlite3.Connection = Depends(get_db)):
-    if not user or user["role"] != "teacher":
-        return RedirectResponse("/login")
-    assignment = db.execute(
-        """SELECT a.*, l.title as lesson_title, g.name as grade_name, t.name as term_name,
-                  p.title as unit_title
-           FROM data_analysis_assignments a JOIN lessons l ON l.id = a.lesson_id
-           JOIN grades g ON g.id = a.grade_id JOIN academic_terms t ON t.id = a.term_id
-           LEFT JOIN ib_unit_plans p ON p.id = a.unit_plan_id WHERE a.id = ?""",
-        (assignment_id,),
-    ).fetchone()
-    if not assignment:
-        raise HTTPException(status_code=404)
-    submissions = []
-    for row in db.execute(
-        """SELECT s.*, u.name, u.surname, u.username, u.student_code, u.photo_path
-           FROM data_analysis_submissions s JOIN users u ON u.id = s.student_id
-           WHERE s.assignment_id = ? ORDER BY u.surname, u.name""",
-        (assignment_id,),
-    ).fetchall():
-        item = dict(row)
-        try:
-            item["criteria"] = json.loads(item["criteria_json"]) if item["criteria_json"] else {}
-        except (TypeError, ValueError):
-            item["criteria"] = {}
-        submissions.append(item)
-    return templates.TemplateResponse(
-        request=request, name="teacher_data_analysis_detail.html",
-        context={"user": user, "assignment": dict(assignment), "submissions": submissions},
-    )
-
-
-@app.post("/teacher/data-analysis/{assignment_id}/grade-all")
-def teacher_data_analysis_grade_all(assignment_id: int, user: dict = Depends(get_current_user),
-                                    db: sqlite3.Connection = Depends(get_db)):
-    if not user or user["role"] != "teacher":
-        raise HTTPException(status_code=403)
-    pending = [row[0] for row in db.execute(
-        """SELECT id FROM data_analysis_submissions
-           WHERE assignment_id = ? AND status IN ('pending', 'error')""",
-        (assignment_id,),
-    ).fetchall()]
-    for submission_id in pending:
-        db.execute("UPDATE data_analysis_submissions SET status = 'checking' WHERE id = ?", (submission_id,))
-        threading.Thread(target=_grade_da_in_background, args=(submission_id,), daemon=True).start()
-    db.commit()
-    return RedirectResponse(f"/teacher/data-analysis/{assignment_id}?grading={len(pending)}",
-                            status_code=status.HTTP_302_FOUND)
-
-
-@app.post("/teacher/data-analysis/{assignment_id}/submission/{submission_id}/grade")
-def teacher_data_analysis_manual_grade(
-    assignment_id: int, submission_id: int, score: str = Form(...), feedback: str = Form(""),
-    user: dict = Depends(get_current_user), db: sqlite3.Connection = Depends(get_db),
-):
-    if not user or user["role"] != "teacher":
-        raise HTTPException(status_code=403)
-    assignment = db.execute(
-        "SELECT max_score FROM data_analysis_assignments WHERE id = ?", (assignment_id,)
-    ).fetchone()
-    if not assignment:
-        raise HTTPException(status_code=404)
-    max_score = max(1, int(assignment["max_score"] or 20))
-    value = max(0.0, min(float(max_score), _round1(score)))
-    db.execute(
-        """UPDATE data_analysis_submissions
-           SET status = 'graded', score = ?, ib_score = ?, feedback = ?, graded_at = ?, error = NULL
-           WHERE id = ? AND assignment_id = ?""",
-        (value, round(value / max_score * 8, 1), (feedback or "").strip(),
-         int(time.time()), submission_id, assignment_id),
-    )
-    db.commit()
-    return RedirectResponse(f"/teacher/data-analysis/{assignment_id}?saved=1",
-                            status_code=status.HTTP_302_FOUND)
-
-
-@app.get("/data-analysis/csv/{filename}")
-def get_data_analysis_csv(filename: str, user: dict = Depends(get_current_user)):
-    if not user:
-        raise HTTPException(status_code=403)
-    safe = os.path.basename(filename)
-    return FileResponse(os.path.join(UPLOAD_CSV, safe), media_type="text/csv", filename=safe)
-
-
-@app.get("/student/data-analysis", response_class=HTMLResponse)
-def student_data_analysis_page(request: Request, user: dict = Depends(get_current_user),
-                               db: sqlite3.Connection = Depends(get_db)):
+@app.get("/student/data-analysis")
+def student_data_analysis_legacy(user: dict = Depends(get_current_user)):
     if not user or user["role"] != "student":
         return RedirectResponse("/login")
-    grade_name = (user["grade"] or "").strip().lower()
-    rows = db.execute(
-        """SELECT a.*, l.title as lesson_title, t.name as term_name, p.title as unit_title,
-                  s.status as submission_status, s.score, s.ib_score, s.id as submission_id
-           FROM data_analysis_assignments a
-           JOIN lessons l ON l.id = a.lesson_id
-           JOIN academic_terms t ON t.id = a.term_id
-           JOIN grades g ON g.id = a.grade_id
-           LEFT JOIN ib_unit_plans p ON p.id = a.unit_plan_id
-           LEFT JOIN data_analysis_submissions s
-                  ON s.assignment_id = a.id AND s.student_id = ?
-           WHERE lower(g.name) = ? AND a.is_active = 1
-           ORDER BY a.id DESC""",
-        (user["id"], grade_name),
-    ).fetchall()
-    return templates.TemplateResponse(
-        request=request, name="student_data_analysis.html",
-        context={"user": user, "assignments": [dict(r) for r in rows]},
-    )
-
-
-@app.get("/student/data-analysis/{assignment_id}", response_class=HTMLResponse)
-def student_data_analysis_detail(assignment_id: int, request: Request,
-                                 user: dict = Depends(get_current_user),
-                                 db: sqlite3.Connection = Depends(get_db)):
-    if not user or user["role"] != "student":
-        return RedirectResponse("/login")
-    assignment = db.execute(
-        """SELECT a.*, l.title as lesson_title, t.name as term_name, g.name as grade_name,
-                  p.title as unit_title
-           FROM data_analysis_assignments a JOIN lessons l ON l.id = a.lesson_id
-           JOIN grades g ON g.id = a.grade_id JOIN academic_terms t ON t.id = a.term_id
-           LEFT JOIN ib_unit_plans p ON p.id = a.unit_plan_id WHERE a.id = ?""",
-        (assignment_id,),
-    ).fetchone()
-    if not assignment or (assignment["grade_name"] or "").lower() != (user["grade"] or "").strip().lower():
-        raise HTTPException(status_code=404)
-    submission = db.execute(
-        "SELECT * FROM data_analysis_submissions WHERE assignment_id = ? AND student_id = ?",
-        (assignment_id, user["id"]),
-    ).fetchone()
-    criteria = {}
-    if submission and submission["criteria_json"]:
-        try:
-            criteria = json.loads(submission["criteria_json"])
-        except (TypeError, ValueError):
-            criteria = {}
-    return templates.TemplateResponse(
-        request=request, name="student_data_analysis_detail.html",
-        context={
-            "user": user, "assignment": dict(assignment),
-            "submission": dict(submission) if submission else None,
-            "criteria": criteria,
-        },
-    )
-
-
-@app.post("/student/data-analysis/{assignment_id}/submit")
-async def student_data_analysis_submit(assignment_id: int, request: Request,
-                                       user: dict = Depends(get_current_user),
-                                       db: sqlite3.Connection = Depends(get_db)):
-    if not user or user["role"] != "student":
-        raise HTTPException(status_code=403)
-    assignment = db.execute(
-        """SELECT a.*, g.name as grade_name FROM data_analysis_assignments a
-           JOIN grades g ON g.id = a.grade_id WHERE a.id = ?""",
-        (assignment_id,),
-    ).fetchone()
-    if not assignment or (assignment["grade_name"] or "").lower() != (user["grade"] or "").strip().lower():
-        raise HTTPException(status_code=404)
-    form = await request.form()
-    docx_file = form.get("docx_file")
-    if not _is_upload(docx_file) or not docx_file.filename:
-        return RedirectResponse(f"/student/data-analysis/{assignment_id}?error=file_required",
-                                status_code=status.HTTP_302_FOUND)
-    safe_name = _safe_upload_name(docx_file.filename, f"da_{user['id']}", {".docx"})
-    if not safe_name:
-        return RedirectResponse(f"/student/data-analysis/{assignment_id}?error=invalid_file",
-                                status_code=status.HTTP_302_FOUND)
-    with open(os.path.join(UPLOAD_DOCX, safe_name), "wb") as buf:
-        shutil.copyfileobj(docx_file.file, buf)
-    now = int(time.time())
-    existing = db.execute(
-        "SELECT id, docx_path FROM data_analysis_submissions WHERE assignment_id = ? AND student_id = ?",
-        (assignment_id, user["id"]),
-    ).fetchone()
-    if existing:
-        submission_id = existing["id"]
-        old_path = os.path.join(UPLOAD_DOCX, existing["docx_path"])
-        db.execute(
-            """UPDATE data_analysis_submissions
-               SET docx_path = ?, file_name = ?, status = 'checking', score = NULL, ib_score = NULL,
-                   criteria_json = NULL, feedback = NULL, error = NULL, submitted_at = ?, graded_at = NULL
-               WHERE id = ?""",
-            (safe_name, docx_file.filename, now, submission_id),
-        )
-        if os.path.exists(old_path):
-            try:
-                os.remove(old_path)
-            except OSError:
-                pass
-    else:
-        db.execute(
-            """INSERT INTO data_analysis_submissions
-               (assignment_id, student_id, docx_path, file_name, status, submitted_at)
-               VALUES (?, ?, ?, ?, 'checking', ?)""",
-            (assignment_id, user["id"], safe_name, docx_file.filename, now),
-        )
-        submission_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
-    db.commit()
-    threading.Thread(target=_grade_da_in_background, args=(submission_id,), daemon=True).start()
-    return RedirectResponse(f"/student/data-analysis/{assignment_id}?submitted=1",
-                            status_code=status.HTTP_302_FOUND)
+    return RedirectResponse("/student/seven11", status_code=status.HTTP_302_FOUND)
 
 
 # --- ULIRLYN DUN, BASHI ZASAH ---

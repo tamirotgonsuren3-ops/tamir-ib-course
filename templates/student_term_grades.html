@@ -3,7 +3,7 @@
 <div class="space-y-6">
   <div>
     <h1 class="text-2xl font-black">Улирлын дүн</h1>
-    <p class="text-sm text-slate-500 mt-1">Дүн = улирлын 4 хэсэгтэй IB шалгалтын дундаж − D-criteria-аас хассан сахилгын оноо. IB оноог 100 оноо болгон хөрвүүлж харууллаа.</p>
+    <p class="text-sm text-slate-500 mt-1">Дүн = улирлын IB болон Seven11 шалгалтуудын A–D дундаж (Seven11 0–7 → 0–4 хөрвүүлнэ) − D-criteria-аас хассан сахилгын оноо. IB болон 100 оноо болгон хөрвүүлсэн дүнгүүд харагдана.</p>
   </div>
   <form method="GET" action="/student/term-grades" class="bg-white p-4 rounded-2xl border flex gap-3 items-end">
     <div><label class="block text-xs text-slate-500 mb-1">Улирал</label><select name="term_id" class="px-3 py-2 border rounded-lg">{% for t in terms %}<option value="{{ t.id }}" {% if t.id == selected_term %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></div>
@@ -20,6 +20,16 @@
             <b class="{% if letter == 'D' and r.d_adjust < 0 %}text-rose-700{% endif %}">{{ r.criteria_final.get(letter, 0) }}</b> / 4
           </div>
         {% endfor %}
+      </div>
+      <div class="mt-3 grid grid-cols-2 gap-2 text-xs text-center">
+        <div class="bg-purple-50 p-2 rounded">
+          <div class="text-slate-500">IB шалгалт ({{ r.ib_exam_count }})</div>
+          <b class="text-purple-800">{{ r.ib_component['ib'] }} / 8 · {{ r.ib_component['final_100'] }} / 100</b>
+        </div>
+        <div class="bg-emerald-50 p-2 rounded">
+          <div class="text-slate-500">Seven11 ({{ r.seven11_exam_count }})</div>
+          <b class="text-emerald-800">{{ r.seven11_component['ib'] }} / 7 · {{ r.seven11_component['final_100'] }} / 100</b>
+        </div>
       </div>
       <div class="mt-3 text-xs text-slate-500">
         {{ r.exam_count }} шалгалтын дундаж · D-оос хасалт −{{ r.d_deduction }}{% if r.d_bonus %} · нэмэх +{{ r.d_bonus }}{% endif %}

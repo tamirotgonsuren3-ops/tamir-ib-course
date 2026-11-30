@@ -6,9 +6,10 @@
       <a href="/teacher/setup" class="text-sm text-[#714B67] hover:underline">&larr; Тохиргоо</a>
       <h1 class="text-2xl font-black mt-1">Улирлын дүн</h1>
       <p class="text-xs text-slate-500 mt-1">
-        Дүн = тухайн улирлын <b>4 хэсэгтэй IB шалгалтын</b> A/B/C/D дундаж (олон шалгалт бол дундажлана)
+        Дүн = тухайн улирлын <b>4 хэсэгтэй IB шалгалт</b> болон <b>Seven11 өгөгдлийн шинжилгээ шалгалтын</b>
+        A/B/C/D дундаж (олон шалгалт бол дундажлана; Seven11-ийн 0–7 оноог 0–4 болгон хөрвүүлнэ)
         − сахилгын хасалт <b>D-criteria-аас</b>. Нийт 16 оноо → IB 0–8 → Монгол 0–100 оноо.
-        Ирц, гэрийн даалгавар, data analysis энэ дүнд тооцогдохгүй.
+        IB болон Seven11 тус бүрийн IB / 100 оноо нэмэлт баганад харагдана. Ирц, гэрийн даалгавар тооцогдохгүй.
       </p>
     </div>
     <a href="/teacher/data-transfer" class="text-sm font-semibold text-teal-700 hover:underline">CSV экспорт/импорт →</a>
@@ -54,6 +55,8 @@
             <th class="p-2">B</th>
             <th class="p-2">C</th>
             <th class="p-2">D (хасалттай)</th>
+            <th class="p-2">IB шалгалт<div class="text-[10px] font-normal">IB · 100</div></th>
+            <th class="p-2">Seven11<div class="text-[10px] font-normal">IB · 100</div></th>
             <th class="p-2">Нийт / {{ ib_exam_max }}</th>
             <th class="p-2">IB / 8</th>
             <th class="p-2">100 оноо</th>
@@ -65,13 +68,21 @@
           {% for s in rows %}
           <tr class="border-t align-top">
             <td class="p-2 font-semibold whitespace-nowrap">{{ s.name }} {{ s.surname }}<div class="text-slate-400">{{ s.student_code or s.username }}</div></td>
-            <td class="p-2 text-center">{{ s.exam_count }}<div class="text-slate-400">шалгалт</div></td>
+            <td class="p-2 text-center">{{ s.ib_exam_count }} IB<div class="text-slate-400">{{ s.seven11_exam_count }} Seven11</div></td>
             <td class="p-2 text-center">{{ s.criteria_final.get('A', 0) }}</td>
             <td class="p-2 text-center">{{ s.criteria_final.get('B', 0) }}</td>
             <td class="p-2 text-center">{{ s.criteria_final.get('C', 0) }}</td>
             <td class="p-2 text-center">
               <b class="{% if s.d_adjust < 0 %}text-rose-700{% elif s.d_adjust > 0 %}text-emerald-700{% endif %}">{{ s.criteria_final.get('D', 0) }}</b>
               <div class="text-slate-400">дундж {{ s.d_before }} · хасалт −{{ s.d_deduction }}{% if s.d_bonus %} · нэмэх +{{ s.d_bonus }}{% endif %}</div>
+            </td>
+            <td class="p-2 text-center">
+              {{ s.ib_component['ib'] }} / 8
+              <div class="text-slate-400">{{ s.ib_component['final_100'] }} / 100</div>
+            </td>
+            <td class="p-2 text-center">
+              {{ s.seven11_component['ib'] }} / 7
+              <div class="text-slate-400">{{ s.seven11_component['final_100'] }} / 100</div>
             </td>
             <td class="p-2 text-center font-semibold">{{ s.exam_total }}</td>
             <td class="p-2 text-center"><input name="ib_{{ s.id }}" value="{{ s.final_ib }}" class="w-14 px-1 py-1 border rounded text-center"></td>
@@ -93,7 +104,7 @@
             <td class="p-2"><input name="note_{{ s.id }}" value="{{ s.override_note }}" class="w-28 px-1 py-1 border rounded"></td>
           </tr>
           {% else %}
-          <tr><td colspan="11" class="p-8 text-center text-slate-400">Энэ улиралд дүн тооцоолох сурагч байхгүй.</td></tr>
+          <tr><td colspan="13" class="p-8 text-center text-slate-400">Энэ улиралд дүн тооцоолох сурагч байхгүй.</td></tr>
           {% endfor %}
         </tbody>
       </table>
