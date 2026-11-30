@@ -22,12 +22,12 @@ class ProfileAndFaceLoginTests(unittest.TestCase):
         m.init_db()
         db = sqlite3.connect(m.DB_PATH)
         db.execute(
-            "INSERT INTO users (username, password, role, grade, name, surname, student_code) "
-            "VALUES ('teacher1', 'teach', 'teacher', NULL, 'Багш', 'Т', NULL)"
+            "INSERT INTO users (username, password, role, grade, name, surname, student_code, email) "
+            "VALUES ('teacher1', 'teach', 'teacher', NULL, 'Багш', 'Т', NULL, 'teacher1@example.com')"
         )
         db.execute(
-            "INSERT INTO users (username, password, role, grade, name, surname, student_code) "
-            "VALUES ('student1', 'oldpass', 'student', '10a', 'Сурагч', 'С', 'ST-1')"
+            "INSERT INTO users (username, password, role, grade, name, surname, student_code, email) "
+            "VALUES ('student1', 'oldpass', 'student', '10a', 'Сурагч', 'С', 'ST-1', 'student1@example.com')"
         )
         db.commit()
         db.close()
@@ -45,6 +45,42 @@ class ProfileAndFaceLoginTests(unittest.TestCase):
         self.assertIn(self.client.get("/student/profile").status_code, (302, 307))
         self.assertIn(self.client.get("/teacher/students").status_code, (302, 307))
         self.assertEqual(self.client.get("/face-login").status_code, 200)
+
+    def test_student_can_login_with_email(self):
+        for identifier in ("student1@example.com", "Student1@Example.com"):
+            self.client.cookies.clear()
+            response = self.client.post(
+                "/login", data={"username": identifier, "password": "oldpass"}
+            )
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(response.headers["location"], "/")
+            self.assertEqual(self.client.cookies.get("user_id"), "2")
+
+    def test_student_can_login_with_email_form_field(self):
+        response = self.client.post(
+            "/login", data={"email": "student1@example.com", "password": "oldpass"}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["location"], "/")
+        self.assertEqual(self.client.cookies.get("user_id"), "2")
+
+    def test_email_login_requires_correct_password(self):
+        response = self.client.post(
+            "/login", data={"username": "student1@example.com", "password": "wrong"}
+        )
+        self.assertIn("error=1", response.headers["location"])
+        self.assertIsNone(self.client.cookies.get("user_id"))
+
+    def test_teacher_email_login_not_allowed_but_username_still_works(self):
+        response = self.client.post(
+            "/login", data={"username": "teacher1@example.com", "password": "teach"}
+        )
+        self.assertIn("error=1", response.headers["location"])
+        response = self.client.post(
+            "/login", data={"username": "teacher1", "password": "teach"}
+        )
+        self.assertEqual(response.headers["location"], "/")
+        self.assertEqual(self.client.cookies.get("user_id"), "1")
 
     def test_teacher_can_reset_student_password(self):
         self._teacher_client()

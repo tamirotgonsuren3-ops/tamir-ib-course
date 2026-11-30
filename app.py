@@ -1030,13 +1030,22 @@ def register_teacher(
 
 @app.post("/login")
 def login(
-    username: str = Form(...),
+    username: str = Form(""),
     password: str = Form(...),
+    email: str = Form(""),
     db: sqlite3.Connection = Depends(get_db)
 ):
+    identifier = (username or email or "").strip()
     c = db.cursor()
-    c.execute("SELECT * FROM users WHERE username = ? AND password = ?", (username, password))
+    c.execute("SELECT * FROM users WHERE username = ? AND password = ?", (identifier, password))
     user = c.fetchone()
+    # Сурагчид имэйл хаягаараа нэвтрэх боломжтой (багш зөвхөн нэрээрээ).
+    if not user and "@" in identifier:
+        c.execute(
+            "SELECT * FROM users WHERE lower(email) = ? AND password = ? AND role = 'student'",
+            (identifier.lower(), password),
+        )
+        user = c.fetchone()
     if not user:
         return RedirectResponse(url="/login?error=1", status_code=status.HTTP_302_FOUND)
     response = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)

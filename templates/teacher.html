@@ -45,11 +45,16 @@
       <div class="font-bold text-sm mt-1">IB шалгалт (4 хэсэг)</div>
       <div class="text-xs text-slate-500">A–D, тус бүр 4 оноо · {{ ib_exams|length }} шалгалт</div>
     </a>
-    <a href="/teacher/seven11" class="bg-white p-4 rounded-2xl border shadow-sm hover:border-emerald-300 transition">
-      <div class="text-2xl">🏪</div>
-      <div class="font-bold text-sm mt-1">Seven11 өгөгдөл</div>
+    <div class="bg-white p-4 rounded-2xl border shadow-sm hover:border-emerald-300 transition">
+      <a href="/teacher/seven11" class="text-2xl">🏪</a>
+      <div class="font-bold text-sm mt-1"><a href="/teacher/seven11" class="hover:underline">Seven11 өгөгдөл</a></div>
       <div class="text-xs text-slate-500">3000 мөр CSV · хадгалсан зөв хариулт · {{ seven11_exams|length }} шалгалт</div>
-    </a>
+      {% for e in seven11_exams[:3] %}
+        <a href="/teacher/seven11/{{ e.id }}" class="block text-[11px] text-emerald-700 hover:underline truncate mt-1">• {{ e.title }}</a>
+      {% else %}
+        <div class="text-[11px] text-slate-400 mt-1">Жишээ шалгалт байхгүй — «Seven11 өгөгдөл» хэсэгт үүсгэнэ үү.</div>
+      {% endfor %}
+    </div>
     <a href="/teacher/attendance" class="bg-white p-4 rounded-2xl border shadow-sm hover:border-indigo-300 transition">
       <div class="text-2xl">🗓️</div>
       <div class="font-bold text-sm mt-1">Ирц бүртгэх</div>

@@ -281,41 +281,51 @@ def criteria_from(final_score: dict, best_accuracy, downloads: Mapping | None,
 
 
 def build_sample_script(correct: dict, csv_filename: str = "seven11_sales.csv") -> str:
-    """A runnable starting point students can edit; reads the downloaded CSV."""
+    """A runnable pandas starting point students can edit; reads the downloaded CSV."""
     params = correct.get("params", DEFAULTS)
     return f'''#!/usr/bin/env python3
-"""Seven11 sales analysis — sample skeleton. Edit and run with the CSV next to it."""
-import csv
-from collections import defaultdict
+"""Seven11 sales analysis — pandas sample. Edit and run with the CSV next to it."""
+import pandas as pd
 
 CSV_FILE = {csv_filename!r}
 TAX_RATE = {params.get("tax_rate", 15)}  # percent
 
-units = defaultdict(int)      # (company, product) -> pieces
-revenue = defaultdict(int)    # (company, product) -> tugrik
-company = defaultdict(int)
-product = defaultdict(int)
-month = defaultdict(int)
+df = pd.read_csv(CSV_FILE, encoding="utf-8-sig")
+df["Revenue"] = df["Qty"] * df["UnitPrice"]
 
-with open(CSV_FILE, newline="", encoding="utf-8-sig") as handle:
-    for row in csv.DictReader(handle):
-        c, p = row["Company"], row["Product"]
-        amount = int(row["Qty"]) * int(row["UnitPrice"])
-        units[(c, p)] += int(row["Qty"])
-        revenue[(c, p)] += amount
-        company[c] += amount
-        product[p] += amount
-        month[int(row["Month"])] += amount
+# Company x product: sold pieces and revenue.
+units = df.groupby(["Company", "Product"])["Qty"].sum()
+revenue = df.groupby(["Company", "Product"])["Revenue"].sum()
 
-total = sum(company.values())
-print("Company totals:", dict(company))
-print("Product totals:", dict(product))
-print("Best company:", max(company, key=company.get))
-print("Worst company:", min(company, key=company.get))
-print("Best product:", max(product, key=product.get))
-print("Worst product:", min(product, key=product.get))
-print("Best month:", max(month, key=month.get))
-print("Worst month:", min(month, key=month.get))
+print("Company x product — sold pieces:")
+for (company, product), qty in units.items():
+    print(f"  {{company}} | {{product}}: {{int(qty)}}")
+
+print("Company x product — revenue (₮):")
+for (company, product), amount in revenue.items():
+    print(f"  {{company}} | {{product}}: {{int(amount)}}")
+
+print()
+print("Sold pieces table:")
+print(units.unstack(fill_value=0).to_string())
+print()
+print("Revenue table (₮):")
+print(revenue.unstack(fill_value=0).to_string())
+
+company_totals = revenue.groupby(level="Company").sum()
+product_totals = revenue.groupby(level="Product").sum()
+month_totals = df.groupby("Month")["Revenue"].sum()
+total = int(company_totals.sum())
+
+print()
+print("Company totals:", company_totals.to_dict())
+print("Product totals:", product_totals.to_dict())
+print("Best company:", company_totals.idxmax())
+print("Worst company:", company_totals.idxmin())
+print("Best product:", product_totals.idxmax())
+print("Worst product:", product_totals.idxmin())
+print("Best month:", int(month_totals.idxmax()))
+print("Worst month:", int(month_totals.idxmin()))
 print("Total revenue:", total)
 print("Annual tax:", round(total * TAX_RATE / 100))
 # TODO: fill in every company x product units and revenue value in the exam form.

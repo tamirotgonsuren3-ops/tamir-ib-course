@@ -1,5 +1,9 @@
 import csv
 import io
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from seven11_engine import (
@@ -103,6 +107,38 @@ class Seven11EngineTests(unittest.TestCase):
         script = build_sample_script(data["correct"])
         compile(script, "calculate_sample.py", "exec")
         self.assertIn("TAX_RATE = 15", script)
+
+    def test_sample_script_prints_company_product_units_and_revenue(self):
+        data = generate_exam_data(normalize_params(), 6)
+        correct = data["correct"]
+        with tempfile.TemporaryDirectory(prefix="seven11_script_", dir="/tmp/opencode") as tmp:
+            csv_path = os.path.join(tmp, "sales.csv")
+            with open(csv_path, "w", encoding="utf-8") as handle:
+                handle.write(data["csv_text"])
+            script = build_sample_script(correct, csv_filename="sales.csv")
+            self.assertIn("import pandas as pd", script)
+            self.assertIn('groupby(["Company", "Product"])', script)
+            script_path = os.path.join(tmp, "calculate_sample.py")
+            with open(script_path, "w", encoding="utf-8") as handle:
+                handle.write(script)
+            proc = subprocess.run(
+                [sys.executable, script_path], cwd=tmp,
+                capture_output=True, text=True, timeout=60,
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        pieces_part, revenue_part = proc.stdout.split("Company x product — revenue (₮):", 1)
+        revenue_part = revenue_part.split("Sold pieces table:", 1)[0]
+        for ci, company in enumerate(correct["companies"]):
+            for pi, product in enumerate(correct["products"]):
+                with self.subTest(company=company, product=product):
+                    self.assertIn(
+                        f"  {company} | {product}: {correct['units'][ci][pi]}",
+                        pieces_part,
+                    )
+                    self.assertIn(
+                        f"  {company} | {product}: {correct['revenue'][ci][pi]}",
+                        revenue_part,
+                    )
 
 
 if __name__ == "__main__":
