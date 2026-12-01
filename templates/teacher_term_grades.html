@@ -6,10 +6,10 @@
       <a href="/teacher/setup" class="text-sm text-[#714B67] hover:underline">&larr; Тохиргоо</a>
       <h1 class="text-2xl font-black mt-1">Улирлын дүн</h1>
       <p class="text-xs text-slate-500 mt-1">
-        Дүн = тухайн улирлын <b>4 хэсэгтэй IB шалгалт</b> болон <b>Seven11 өгөгдлийн шинжилгээ шалгалтын</b>
-        A/B/C/D дундаж (олон шалгалт бол дундажлана; Seven11-ийн 0–7 оноог 0–4 болгон хөрвүүлнэ)
-        − сахилгын хасалт <b>D-criteria-аас</b>. Нийт 16 оноо → IB 0–8 → Монгол 0–100 оноо.
-        IB болон Seven11 тус бүрийн IB / 100 оноо нэмэлт баганад харагдана. Ирц, гэрийн даалгавар тооцогдохгүй.
+        Шалгалт бүрийн A/B/C/D шалгуур <b>бүхэл 0–8</b> оноотой. Улирлын критерий =
+        бүх шалгалтын тухайнCriteria дунджаар (бүхэл тоо болгон дугуйлна). Сахилгын хасалт D-ээс,
+        <b>идэвхийн оноо</b> хамгийн багаCriteria-аас эхлэн A→D дарааллаар, нэгCriteria дээд тал нь 8 хүртэл нэмэгдэнэ.
+        Үр дүн: <b>criteria_total</b> (0–32), <b>IB-Midterm-mark</b> (1–7), <b>100 оноо</b>. Бүх талбарыг багш засаж болно.
       </p>
     </div>
     <a href="/teacher/data-transfer" class="text-sm font-semibold text-teal-700 hover:underline">CSV экспорт/импорт →</a>
@@ -19,19 +19,7 @@
     <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">{{ request.query_params.get('saved') }} дүн хадгалагдлаа.</div>
   {% endif %}
   {% if request.query_params.get('error') %}
-    <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
-      {% if request.query_params.get('error') == 'evidence' %}
-        Сахилгын хасалт бүрт <b>тайлбар</b> болон <b>зураг</b> заавал байх ёстой.
-      {% elif request.query_params.get('error') == 'invalid_grade' %}
-        Ангийн нэр буруу байна.
-      {% elif request.query_params.get('error') == 'missing_fields' %}
-        Шаардлагатай талбарыг бөглөнө үү.
-      {% elif request.query_params.get('error') == 'exists' %}
-        Ийм сурагч аль хэдийн бүртгэгдсэн байна.
-      {% else %}
-        Оруулсан өгөгдлөө шалгана уу.
-      {% endif %}
-    </div>
+    <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">Оруулсан өгөгдлөө шалгана уу.</div>
   {% endif %}
 
   <form method="GET" action="/teacher/term-grades" class="bg-white p-4 rounded-2xl border flex gap-3 items-end flex-wrap">
@@ -51,66 +39,61 @@
           <tr>
             <th class="p-2 text-left">Сурагч</th>
             <th class="p-2">Шалгалт</th>
-            <th class="p-2">A</th>
-            <th class="p-2">B</th>
-            <th class="p-2">C</th>
-            <th class="p-2">D (хасалттай)</th>
-            <th class="p-2">IB шалгалт<div class="text-[10px] font-normal">IB · 100</div></th>
-            <th class="p-2">Seven11<div class="text-[10px] font-normal">IB · 100</div></th>
-            <th class="p-2">Нийт / {{ ib_exam_max }}</th>
-            <th class="p-2">IB / 8</th>
+            {% for letter in criteria_letters %}<th class="p-2">{{ letter }} / 8</th>{% endfor %}
+            <th class="p-2">criteria_total<div class="text-[10px] font-normal">0–32</div></th>
+            <th class="p-2">IB-Midterm-mark<div class="text-[10px] font-normal">1–7</div></th>
             <th class="p-2">100 оноо</th>
-            <th class="p-2 text-left">Сахилгын баримт</th>
+            <th class="p-2 text-left">Календарь / баримт</th>
             <th class="p-2">Тайлбар</th>
           </tr>
         </thead>
         <tbody>
           {% for s in rows %}
           <tr class="border-t align-top">
-            <td class="p-2 font-semibold whitespace-nowrap">{{ s.name }} {{ s.surname }}<div class="text-slate-400">{{ s.student_code or s.username }}</div></td>
-            <td class="p-2 text-center">{{ s.ib_exam_count }} IB<div class="text-slate-400">{{ s.seven11_exam_count }} Seven11</div></td>
-            <td class="p-2 text-center">{{ s.criteria_final.get('A', 0) }}</td>
-            <td class="p-2 text-center">{{ s.criteria_final.get('B', 0) }}</td>
-            <td class="p-2 text-center">{{ s.criteria_final.get('C', 0) }}</td>
-            <td class="p-2 text-center">
-              <b class="{% if s.d_adjust < 0 %}text-rose-700{% elif s.d_adjust > 0 %}text-emerald-700{% endif %}">{{ s.criteria_final.get('D', 0) }}</b>
-              <div class="text-slate-400">дундж {{ s.d_before }} · хасалт −{{ s.d_deduction }}{% if s.d_bonus %} · нэмэх +{{ s.d_bonus }}{% endif %}</div>
+            <td class="p-2 font-semibold whitespace-nowrap">
+              <a href="/teacher/timetable?term_id={{ selected_term }}&grade_id={{ selected_grade }}&student_id={{ s.id }}" class="text-[#714B67] hover:underline">{{ s.name }} {{ s.surname }}</a>
+              <div class="text-slate-400">{{ s.email or s.student_code or s.username }}</div>
             </td>
+            <td class="p-2 text-center">{{ s.ib_exam_count }} Бичих<div class="text-slate-400">{{ s.seven11_exam_count }} Дата анализ</div></td>
+            {% for letter in criteria_letters %}
+              {% set addition = s.activity_additions.get(letter, 0) %}
+              <td class="p-2 text-center">
+                <input name="crit_{{ letter }}_{{ s.id }}" value="{{ s.criteria_final.get(letter, 0) }}" class="w-11 px-1 py-1 border rounded text-center {% if s.overridden %}bg-amber-50{% endif %}">
+                <div class="text-[10px] text-rose-700 whitespace-nowrap">{{ s.criteria_base.get(letter, 0) }}{% if addition %}+(улаанаар {{ addition }} идэвх){% endif %}={{ s.criteria_final.get(letter, 0) }}</div>
+                <input name="act_{{ letter }}_{{ s.id }}" value="{{ addition }}" title="идэвхийн оноо" class="w-11 px-1 py-0.5 border rounded text-center text-rose-700">
+              </td>
+            {% endfor %}
             <td class="p-2 text-center">
-              {{ s.ib_component['ib'] }} / 8
-              <div class="text-slate-400">{{ s.ib_component['final_100'] }} / 100</div>
+              <input name="total_{{ s.id }}" value="{{ s.criteria_total }}" class="w-14 px-1 py-1 border rounded text-center">
+              <div class="text-[10px] text-slate-400">тооцсон {{ s.computed_mark }} · {{ s.computed_100 }} / 100</div>
             </td>
-            <td class="p-2 text-center">
-              {{ s.seven11_component['ib'] }} / 7
-              <div class="text-slate-400">{{ s.seven11_component['final_100'] }} / 100</div>
-            </td>
-            <td class="p-2 text-center font-semibold">{{ s.exam_total }}</td>
-            <td class="p-2 text-center"><input name="ib_{{ s.id }}" value="{{ s.final_ib }}" class="w-14 px-1 py-1 border rounded text-center"></td>
-            <td class="p-2 text-center"><input name="final_{{ s.id }}" value="{{ s.final_100 }}" class="w-16 px-1 py-1 border rounded text-center {% if s.overridden %}bg-amber-50{% endif %}"></td>
+            <td class="p-2 text-center"><input name="mark_{{ s.id }}" value="{{ s.final_mark }}" class="w-12 px-1 py-1 border rounded text-center"></td>
+            <td class="p-2 text-center"><input name="final_{{ s.id }}" value="{{ s.final_100 }}" class="w-14 px-1 py-1 border rounded text-center {% if s.overridden %}bg-amber-50{% endif %}"></td>
             <td class="p-2">
+              <a href="/teacher/timetable?term_id={{ selected_term }}&grade_id={{ selected_grade }}&student_id={{ s.id }}" class="text-indigo-700 hover:underline">Календарь →</a>
               {% for rec in s.penalty_records %}
-                <div class="mb-2 p-1.5 rounded-lg bg-rose-50 border border-rose-100">
-                  <div class="font-semibold text-rose-700">{{ rec.date }} · −{{ (rec.score_delta|int)|abs }} (D)</div>
+                <div class="mt-1 mb-1 p-1.5 rounded-lg {% if rec.score_delta|int > 0 %}bg-emerald-50 border-emerald-100{% else %}bg-rose-50 border-rose-100{% endif %} border">
+                  <div class="font-semibold {% if rec.score_delta|int > 0 %}text-emerald-700{% else %}text-rose-700{% endif %}">{{ rec.date }} · {% if rec.score_delta|int > 0 %}+{{ rec.score_delta|int }}{% else %}−{{ (rec.score_delta|int)|abs }}{% endif %} (D)</div>
                   <div class="text-slate-600">{{ rec.note or 'Тайлбар байхгүй' }}</div>
-                  <div class="text-slate-400">хассан: {{ (rec.teacher_surname or '') }} {{ rec.teacher_name or 'багш' }}</div>
+                  <div class="text-slate-400">багш: {{ (rec.teacher_surname or '') }} {{ rec.teacher_name or 'багш' }}</div>
                   {% if rec.photo_path %}
                     <a href="/discipline/photo/{{ rec.photo_path }}" target="_blank"><img src="/discipline/photo/{{ rec.photo_path }}" alt="Баримт" class="h-12 w-12 object-cover rounded border mt-1"></a>
                   {% endif %}
                 </div>
               {% else %}
-                <span class="text-slate-400"> Хасалт байхгүй</span>
+                <span class="text-slate-400"> Бүртгэл байхгүй</span>
               {% endfor %}
             </td>
             <td class="p-2"><input name="note_{{ s.id }}" value="{{ s.override_note }}" class="w-28 px-1 py-1 border rounded"></td>
           </tr>
           {% else %}
-          <tr><td colspan="13" class="p-8 text-center text-slate-400">Энэ улиралд дүн тооцоолох сурагч байхгүй.</td></tr>
+          <tr><td colspan="12" class="p-8 text-center text-slate-400">Энэ улиралд дүн тооцоолох сурагч байхгүй.</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
     <div class="p-4 border-t flex flex-wrap items-center justify-between gap-3">
-      <div class="text-[11px] text-slate-500">IB/100 талбарыг өөрчилж хадгалбал автоматаар тооцсон дүнг дарж бичнэ. Сахилгын хасалтыг «Сахилга / Урамшуулал» хуудсанд бүртгэнэ.</div>
+      <div class="text-[11px] text-slate-500">Бүх талбарыг өөрчилж хадгалбал автоматаар тооцсон дүнг дарж бичнэ. Хоосон хадгалбал дарж бичсэн дүн устна.</div>
       <button class="bg-[#714B67] text-white px-5 py-2 rounded-lg text-sm">Дүн хадгалах</button>
     </div>
   </form>

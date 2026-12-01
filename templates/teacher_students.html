@@ -48,6 +48,7 @@
         <thead class="bg-slate-50 text-slate-500 uppercase">
           <tr>
             <th class="p-2 text-left">Сурагч</th>
+            <th class="p-2 text-left">Имэйл</th>
             <th class="p-2">Зураг</th>
             <th class="p-2">Царай сургалт</th>
             <th class="p-2">Сургах</th>
@@ -61,6 +62,7 @@
               {{ s.name or '' }} {{ s.surname or '' }}
               <div class="text-slate-400">{{ s.student_code or s.username }} · {{ s.grade or '—' }}</div>
             </td>
+            <td class="p-2 whitespace-nowrap">{{ s.email or '—' }}</td>
             <td class="p-2 text-center">
               {% if s.photo_path %}
                 <a href="/photo/{{ s.photo_path }}" target="_blank"><img src="/photo/{{ s.photo_path }}" alt="Зураг" class="h-16 w-16 object-cover rounded-lg border mx-auto"></a>
@@ -89,7 +91,7 @@
             </td>
           </tr>
           {% else %}
-          <tr><td colspan="5" class="p-8 text-center text-slate-400">Сурагч байхгүй байна.</td></tr>
+          <tr><td colspan="6" class="p-8 text-center text-slate-400">Сурагч байхгүй байна.</td></tr>
           {% endfor %}
         </tbody>
       </table>

@@ -14,8 +14,8 @@ import re
 from typing import Mapping
 
 CRITERIA = ("A", "B", "C", "D")
-MAX_PER_CRITERION = 7
-MAX_TOTAL = 28
+MAX_PER_CRITERION = 8
+MAX_TOTAL = 32
 MONTH_COUNT = 12
 INTEGER_RE = re.compile(r"^-?\d+$")
 
@@ -229,24 +229,26 @@ def score_answers(answers: Mapping, correct: dict) -> dict:
 
 
 def d_points(accuracy) -> int:
-    """Correction-based IB 1-7 band (lower-inclusive, gaps resolved by floor)."""
+    """Correction-based integer 0-8 band (lower-inclusive)."""
     try:
         percent = int(accuracy)
     except (TypeError, ValueError):
         return 0
     if percent >= 97:
-        return 7
+        return 8
     if percent >= 93:
-        return 6
+        return 7
     if percent >= 84:
-        return 5
+        return 6
     if percent >= 72:
-        return 4
+        return 5
     if percent >= 61:
-        return 3
+        return 4
     if percent >= 50:
+        return 3
+    if percent >= 35:
         return 2
-    if percent >= 0:
+    if percent >= 15:
         return 1
     return 0
 
@@ -258,9 +260,9 @@ def criteria_from(final_score: dict, best_accuracy, downloads: Mapping | None,
     has_csv = bool(downloads.get("csv"))
     has_script = bool(downloads.get("script"))
     if allow_script:
-        b_points = 7 if has_csv and has_script else 5 if has_csv else 3 if has_script else 0
+        b_points = 8 if has_csv and has_script else 6 if has_csv else 4 if has_script else 0
     else:
-        b_points = 7 if has_csv else 0
+        b_points = 8 if has_csv else 0
 
     def scaled(correct, total):
         return round(correct * MAX_PER_CRITERION / total) if total else 0
@@ -272,8 +274,8 @@ def criteria_from(final_score: dict, best_accuracy, downloads: Mapping | None,
     return {
         "criteria": {"A": a_points, "B": b_points, "C": c_points, "D": d},
         "total_score": total,
-        "ib_score": round(total / 4, 1),
-        "final_100": round(total / MAX_TOTAL * 100, 1),
+        "ib_score": int(round(total / 4)),
+        "final_100": int(round(total / MAX_TOTAL * 100)),
         "correct_fields": final_score.get("correct_fields", 0),
         "total_fields": final_score.get("total_fields", 0),
         "best_accuracy": best_accuracy,

@@ -77,7 +77,7 @@ class IbExamRouteTests(unittest.TestCase):
         self.assertIn('name="creative_text"', page.text)
         self.assertIn("var bNoPaste = true", page.text)
         self.assertIn("ХУУЛЖ БУУЛГАХ ХОРИГЛОГДСОН", page.text)
-        self.assertIn("60–69% → 1", page.text)
+        self.assertIn("60–69% → 2", page.text)
 
     def test_submission_scores_dictation_percentage(self):
         self._create_exam(True)
@@ -99,7 +99,7 @@ class IbExamRouteTests(unittest.TestCase):
         result = self.client.get("/student/ib-exam/1/result")
         self.assertEqual(result.status_code, 200)
         self.assertIn("74.0%", result.text)
-        self.assertIn("2/4", result.text)
+        self.assertIn("4/8", result.text)
         self.assertIn("Би Odoo тайлангийн жишээ бэлдлээ.", result.text)
 
 

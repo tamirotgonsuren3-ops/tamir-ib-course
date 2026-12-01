@@ -9,7 +9,7 @@
     </div>
     <div class="text-center px-5 py-3 bg-emerald-50 border border-emerald-200 rounded-xl">
       <div class="text-xs text-emerald-700">Нийт оноо</div>
-      <div class="text-3xl font-black text-emerald-800">{{ submission.total_score }} / 16</div>
+      <div class="text-3xl font-black text-emerald-800">{{ submission.total_score }} / 32</div>
       <div class="text-xs text-emerald-700">IB {{ submission.ib_score }} / 8</div>
     </div>
   </div>
@@ -31,7 +31,7 @@
             <span class="w-7 h-7 rounded-lg bg-{{ colors[letter] }}-100 text-{{ colors[letter] }}-700 font-black flex items-center justify-center text-sm">{{ letter }}</span>
             <span class="font-semibold text-sm">{{ labels[letter] }}</span>
           </div>
-          <span class="text-lg font-black {% if criteria.get(letter, 0) %}text-emerald-700{% else %}text-slate-400{% endif %}">{{ criteria.get(letter, 0) }}/4</span>
+          <span class="text-lg font-black {% if criteria.get(letter, 0) %}text-emerald-700{% else %}text-slate-400{% endif %}">{{ criteria.get(letter, 0) }}/8</span>
         </div>
         <p class="text-xs text-slate-500 mt-3">{{ feedback.get(letter, '') }}</p>
       </div>
@@ -48,8 +48,8 @@
     {% set dm = feedback.dictation_match %}
     <div class="bg-white p-5 rounded-2xl border text-sm">
       {% if dm.get('accuracy') is not none %}
-        D — зөв бичсэн: <b class="text-lg">{{ dm.get('accuracy') }}%</b> · оноо <b class="text-lg">{{ dm.get('points', 0) }}/4</b>
-        <p class="text-xs text-slate-500 mt-1">60–69% → 1, 70–79% → 2, 80–89% → 3, 90–100% → 4.</p>
+        D — зөв бичсэн: <b class="text-lg">{{ dm.get('accuracy') }}%</b> · оноо <b class="text-lg">{{ dm.get('points', 0) }}/8</b>
+        <p class="text-xs text-slate-500 mt-1">60–69% → 2, 70–79% → 4, 80–89% → 6, 90–100% → 8.</p>
       {% else %}
         {{ dm.get('note', '') }}
       {% endif %}

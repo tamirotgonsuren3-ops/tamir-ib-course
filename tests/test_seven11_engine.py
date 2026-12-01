@@ -79,8 +79,9 @@ class Seven11EngineTests(unittest.TestCase):
 
     def test_d_score_bands(self):
         cases = [
-            (49, 1), (50, 2), (60, 2), (61, 3), (71, 3), (72, 4),
-            (83, 4), (84, 5), (92, 5), (93, 6), (96, 6), (97, 7), (100, 7),
+            (14, 0), (15, 1), (34, 1), (35, 2), (49, 2), (50, 3),
+            (60, 3), (61, 4), (71, 4), (72, 5), (83, 5), (84, 6),
+            (92, 6), (93, 7), (96, 7), (97, 8), (100, 8),
         ]
         for accuracy, expected in cases:
             with self.subTest(accuracy=accuracy):
@@ -92,13 +93,13 @@ class Seven11EngineTests(unittest.TestCase):
         perfect = {spec["key"]: spec["correct"] for spec in field_specs(correct)}
         final = score_answers(perfect, correct)
         result = criteria_from(final, 100, {"csv": True, "script": True}, True)
-        self.assertEqual(result["criteria"], {"A": 7, "B": 7, "C": 7, "D": 7})
-        self.assertEqual(result["total_score"], 28)
-        self.assertEqual(result["ib_score"], 7.0)
-        self.assertEqual(result["final_100"], 100.0)
+        self.assertEqual(result["criteria"], {"A": 8, "B": 8, "C": 8, "D": 8})
+        self.assertEqual(result["total_score"], 32)
+        self.assertEqual(result["ib_score"], 8)
+        self.assertEqual(result["final_100"], 100)
 
         blocked = criteria_from(final, 100, {"csv": True, "script": True}, False)
-        self.assertEqual(blocked["criteria"]["B"], 7)  # CSV alone is enough
+        self.assertEqual(blocked["criteria"]["B"], 8)  # CSV alone is enough
         self.assertEqual(criteria_from(final, 60, {}, True)["criteria"]["B"], 0)
         self.assertEqual(criteria_from(final, 0, {}, True, attempts_made=0)["criteria"]["D"], 0)
 

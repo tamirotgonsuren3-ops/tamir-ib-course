@@ -100,8 +100,8 @@ class Seven11RouteTests(unittest.TestCase):
         self.assertIn("/result", response.headers["location"])
 
         result = self.client.get("/student/seven11/1/result")
-        self.assertIn("28 / 28", result.text)
-        self.assertIn("7 / 7", result.text)
+        self.assertIn("32 / 32", result.text)
+        self.assertIn("8 / 8", result.text)
         self.assertIn(str(correct["tax_total"]), result.text)
         sub = self._row("seven11_submissions")
         self.assertEqual(sub["status"], "graded")
@@ -130,7 +130,7 @@ class Seven11RouteTests(unittest.TestCase):
         sub = self._row("seven11_submissions")
         self.assertEqual(sub["status"], "graded")
         self.assertEqual(sub["best_accuracy"], 100)
-        self.assertEqual(sub["total_score"], 28)
+        self.assertEqual(sub["total_score"], 32)
 
     def test_zero_mistakes_finalizes_after_first_wrong_attempt(self):
         self._create(mistakes=0)
@@ -143,7 +143,7 @@ class Seven11RouteTests(unittest.TestCase):
         self.assertIn("/result", response.headers["location"])
         sub = self._row("seven11_submissions")
         self.assertEqual(sub["status"], "graded")
-        self.assertLess(sub["total_score"], 28)
+        self.assertLess(sub["total_score"], 32)
 
 
 if __name__ == "__main__":

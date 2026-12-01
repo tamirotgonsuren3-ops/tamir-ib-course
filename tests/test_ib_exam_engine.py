@@ -9,7 +9,7 @@ from ib_exam_engine import (
 
 
 class IbExamScoringTests(unittest.TestCase):
-    def test_all_four_sections_earn_four_points(self):
+    def test_all_four_sections_earn_eight_points(self):
         result = score_ib_exam(
             sources_text="Odoo docs — https://www.odoo.com/documentation/",
             creative_files=[{"filename": "stock.xlsx"}],
@@ -18,9 +18,9 @@ class IbExamScoringTests(unittest.TestCase):
             typed_text="Odoo inventory",
             typed_keys=15,
         )
-        self.assertEqual(result["criteria"], {"A": 4, "B": 4, "C": 4, "D": 4})
-        self.assertEqual(result["total_score"], 16)
-        self.assertEqual(result["ib_score"], 8.0)
+        self.assertEqual(result["criteria"], {"A": 8, "B": 8, "C": 8, "D": 8})
+        self.assertEqual(result["total_score"], 32)
+        self.assertEqual(result["ib_score"], 8)
 
     def test_invalid_sources_and_files_score_zero(self):
         result = score_ib_exam(
@@ -29,7 +29,7 @@ class IbExamScoringTests(unittest.TestCase):
             typed_text="abcd",
             typed_keys=4,
         )
-        self.assertEqual(result["criteria"], {"A": 0, "B": 0, "C": 0, "D": 4})
+        self.assertEqual(result["criteria"], {"A": 0, "B": 0, "C": 0, "D": 8})
 
     def test_translation_needs_both_boxes(self):
         result = score_ib_exam(english_text="Hello", mongolian_text="")
@@ -38,7 +38,7 @@ class IbExamScoringTests(unittest.TestCase):
 
     def test_paste_suspicion_is_advisory_only(self):
         result = score_ib_exam(typed_text="abcdefgh", typed_keys=1)
-        self.assertEqual(result["criteria"]["D"], 4)
+        self.assertEqual(result["criteria"]["D"], 8)
         self.assertIn("paste_suspected", result["feedback"])
 
     def test_url_extraction_ignores_trailing_punctuation(self):
@@ -55,11 +55,11 @@ class IbExamScoringTests(unittest.TestCase):
     def test_dictation_accuracy_bands(self):
         expected = "Odoo inventory tracks stock levels and reports"
         cases = [
-            (expected, 4),
-            ("Odoo inventory tracks stock levels and report", 4),
-            ("Odoo inventory tracks stock levels", 3),
-            ("Odoo inventory tracks stock", 2),
-            ("Odoo inventory track", 1),
+            (expected, 8),
+            ("Odoo inventory tracks stock levels and report", 8),
+            ("Odoo inventory tracks stock levels", 6),
+            ("Odoo inventory tracks stock", 4),
+            ("Odoo inventory track", 2),
             ("Odoo", 0),
             ("", 0),
         ]
@@ -75,19 +75,19 @@ class IbExamScoringTests(unittest.TestCase):
             expected_text="Odoo inventory tracks stock levels and reports",
             typed_text="Odoo inventory tracks stock",
         )
-        self.assertEqual(result["criteria"]["D"], 2)
+        self.assertEqual(result["criteria"]["D"], 4)
         self.assertIn("dictation_match", result["feedback"])
-        self.assertEqual(result["feedback"]["dictation_match"]["points"], 2)
+        self.assertEqual(result["feedback"]["dictation_match"]["points"], 4)
         self.assertGreaterEqual(result["feedback"]["dictation_match"]["accuracy"], 60)
 
     def test_creative_text_can_earn_b_points(self):
         result = score_ib_exam(creative_text="Би Odoo тайлангийн жишээ бэлдлээ.")
-        self.assertEqual(result["criteria"]["B"], 4)
+        self.assertEqual(result["criteria"]["B"], 8)
         self.assertIn("бичсэн тайлбар", result["feedback"]["B"])
 
     def test_dictation_without_reference_keeps_legacy_score(self):
         result = score_ib_exam(typed_text="Odoo inventory")
-        self.assertEqual(result["criteria"]["D"], 4)
+        self.assertEqual(result["criteria"]["D"], 8)
         self.assertIsNone(result["feedback"]["dictation_match"]["accuracy"])
 
 

@@ -3,6 +3,7 @@
 <div class="max-w-5xl mx-auto mt-8 grid grid-cols-1 md:grid-cols-2 gap-6">
   <div class="bg-white p-8 rounded-2xl shadow-xl border border-slate-100">
     <h2 class="text-2xl font-bold text-center text-[#714B67] mb-6">Нэвтрэх</h2>
+    <p class="mb-4 p-3 rounded-lg bg-indigo-50 text-indigo-800 text-xs">Сурагчид имэйлээрээ нэвтэрнэ. Анхны нууц үг <b>user123</b> — нэвтэрсний дараа «Миний профайл» хэсэгт өөрөө солих боломжтой.</p>
     {% if request.query_params.get('error') == '1' %}
       <div class="mb-4 p-3 rounded-lg bg-rose-50 text-rose-800 text-sm">Имэйл, нэвтрэх нэр/сурагчийн код эсвэл нууц үг буруу байна.</div>
     {% endif %}

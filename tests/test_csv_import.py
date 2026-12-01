@@ -63,7 +63,7 @@ class StudentCsvImportTests(unittest.TestCase):
         self.assertEqual(first["surname"], "овог")
         self.assertEqual(first["email"], "a.gootsetsen2027@shildeg.edu.mn")
         self.assertEqual(first["phone"], "99112233")
-        self.assertEqual(first["password"], "student123")
+        self.assertEqual(first["password"], "user123")
 
         # Year Group ангийг тогтооно; Student ID префикс ба Grade талбар зөрж байна.
         second = self._student("12a-99")

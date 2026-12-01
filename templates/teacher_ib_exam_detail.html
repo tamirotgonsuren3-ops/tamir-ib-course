@@ -57,7 +57,7 @@
       <div>
         <label class="block text-xs font-semibold text-slate-500 mb-1">D — зурган дээрх зөв текст</label>
         <textarea name="dictation_text" rows="3" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="Сурагчийн бичсэнтэй харьцуулах яг текст">{{ exam.dictation_text or '' }}</textarea>
-        <p class="text-[11px] text-slate-400 mt-1">60–69% → 1, 70–79% → 2, 80–89% → 3, 90–100% → 4 оноо.</p>
+        <p class="text-[11px] text-slate-400 mt-1">60–69% → 2, 70–79% → 4, 80–89% → 6, 90–100% → 8 оноо.</p>
       </div>
       <div>
         <label class="block text-xs font-semibold text-slate-500 mb-1">Бичигтэй зураг солих</label>
@@ -88,15 +88,15 @@
             <summary class="p-4 cursor-pointer font-semibold text-sm flex justify-between">
               <span>{{ s.surname or '' }} {{ s.name or s.username }} <span class="text-slate-400 font-normal">({{ s.student_code or s.username }})</span></span>
               <span class="{% if s.total_score is not none %}text-emerald-700{% else %}text-amber-600{% endif %}">
-                {{ s.total_score if s.total_score is not none else '—' }} / 16 · IB {{ s.ib_score if s.ib_score is not none else '—' }}
+                {{ s.total_score if s.total_score is not none else '—' }} / 32 · IB {{ s.ib_score if s.ib_score is not none else '—' }}
               </span>
             </summary>
             <div class="p-4 border-t text-sm space-y-4">
               <div class="flex flex-wrap gap-2 text-xs">
-                <span class="px-2 py-1 bg-slate-100 rounded">A: {{ s.criteria.get('A', 0) }}/4</span>
-                <span class="px-2 py-1 bg-slate-100 rounded">B: {{ s.criteria.get('B', 0) }}/4</span>
-                <span class="px-2 py-1 bg-slate-100 rounded">C: {{ s.criteria.get('C', 0) }}/4</span>
-                <span class="px-2 py-1 bg-slate-100 rounded">D: {{ s.criteria.get('D', 0) }}/4</span>
+                <span class="px-2 py-1 bg-slate-100 rounded">A: {{ s.criteria.get('A', 0) }}/8</span>
+                <span class="px-2 py-1 bg-slate-100 rounded">B: {{ s.criteria.get('B', 0) }}/8</span>
+                <span class="px-2 py-1 bg-slate-100 rounded">C: {{ s.criteria.get('C', 0) }}/8</span>
+                <span class="px-2 py-1 bg-slate-100 rounded">D: {{ s.criteria.get('D', 0) }}/8</span>
                 <span class="px-2 py-1 bg-slate-100 rounded">{{ s.status }}</span>
                 {% if s.timed_out %}<span class="px-2 py-1 bg-rose-100 text-rose-700 rounded">Хугацаа дууссан</span>{% endif %}
               </div>
@@ -140,7 +140,7 @@
                   {% set dm = fb.dictation_match %}
                   <div>
                     {% if dm.get('accuracy') is not none %}
-                      D зөв бичсэн: <b>{{ dm.get('accuracy') }}%</b> · оноо <b>{{ dm.get('points', 0) }}/4</b>
+                      D зөв бичсэн: <b>{{ dm.get('accuracy') }}%</b> · оноо <b>{{ dm.get('points', 0) }}/8</b>
                     {% else %}
                       {{ dm.get('note', '') }}
                     {% endif %}
@@ -153,7 +153,7 @@
               <form action="/teacher/ib-exam/{{ exam.id }}/submission/{{ s.id }}/grade" method="POST" class="border-t pt-4 grid md:grid-cols-5 gap-3 items-end">
                 {% for letter in criteria %}
                   <div>
-                    <label class="block text-xs font-semibold text-slate-500 mb-1">{{ letter }} оноо (0–4)</label>
+                    <label class="block text-xs font-semibold text-slate-500 mb-1">{{ letter }} оноо (0–8)</label>
                     <input type="number" name="score_{{ letter }}" min="0" max="4" value="{{ s.criteria.get(letter, 0) }}" class="w-full px-2 py-1 border rounded-lg text-sm">
                   </div>
                 {% endfor %}

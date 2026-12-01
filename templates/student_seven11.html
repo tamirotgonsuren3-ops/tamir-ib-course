@@ -3,7 +3,7 @@
 <div class="space-y-6">
   <div>
     <a href="/student" class="text-xs text-indigo-600 hover:underline">← Миний самбар</a>
-    <h1 class="text-2xl font-bold text-[#714B67] mt-1">Seven11 — өгөгдлийн шинжилгээ</h1>
+    <h1 class="text-2xl font-bold text-[#714B67] mt-1">Дата анализ — өгөгдлийн шинжилгээ</h1>
     <p class="text-sm text-slate-500 mt-1">CSV-г татаж, тооцооллыг хийгээд бүх талбарыг бөглөнө үү. Буруу хариултыг засаж дахин илгээх боломжтой.</p>
   </div>
   {% if request.query_params.get('error') == 'inactive' %}
@@ -19,7 +19,7 @@
           <div class="text-xs text-slate-400 mt-2">⏱ {{ e.time_limit_minutes }} мин · {{ e.company_count }} компани × {{ e.product_count }} бараа · {{ e.row_count }} мөр · {{ e.tax_rate }}% татвар</div>
           <div class="text-xs mt-1">
             {% if e.submission_status == 'graded' %}
-              <span class="text-emerald-600">Дүн: {{ e.total_score }}/28 · IB {{ e.ib_score }}/7 · {{ e.best_accuracy }}% зөв</span>
+              <span class="text-emerald-600">Дүн: {{ e.total_score }}/32 · IB {{ e.ib_score }}/8 · {{ e.best_accuracy }}% зөв</span>
             {% elif e.submission_status == 'in_progress' %}
               <span class="text-amber-600">Эхэлсэн — {{ e.wrong_count }} алдаа хийсэн</span>
             {% else %}
@@ -34,7 +34,7 @@
         {% endif %}
       </div>
     {% else %}
-      <div class="bg-white p-8 rounded-2xl border text-center text-slate-400 md:col-span-2">Одоогоор Seven11 шалгалт байхгүй байна.</div>
+      <div class="bg-white p-8 rounded-2xl border text-center text-slate-400 md:col-span-2">Одоогоор Дата анализ шалгалт байхгүй байна.</div>
     {% endfor %}
   </div>
 </div>

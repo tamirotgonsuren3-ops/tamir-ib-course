@@ -1,8 +1,9 @@
-""" scoring helpers for the four-part IB exam (criteria A-D, 4 points each).
+"""Scoring helpers for the four-part written exam (criteria A-D, 8 points each).
 
 The exam is intentionally deterministic: a filled source URL, an uploaded file,
-two completed translation boxes and a typed dictation each earn 4 points.
-AI/Google checks only add advisory feedback and never change the score.
+two completed translation boxes and a typed dictation each earn 8 points.
+Every score is an integer. AI/Google checks only add advisory feedback and never
+change the score.
 """
 
 import difflib
@@ -13,8 +14,8 @@ import re
 import requests
 
 CRITERIA = ("A", "B", "C", "D")
-POINTS_PER_CRITERION = 4
-MAX_SCORE = 16
+POINTS_PER_CRITERION = 8
+MAX_SCORE = 32
 MAX_IB_SCORE = 8
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
@@ -42,10 +43,10 @@ def _similarity(left: str, right: str) -> float:
 
 
 def dictation_points(expected_text, typed_text) -> dict:
-    """Compare typed copy with the teacher's text and award 0-4 points.
+    """Compare typed copy with the teacher's text and award an integer 0-8.
 
-    Boundaries are lower-inclusive: 60-69% = 1, 70-79% = 2,
-    80-89% = 3, 90-100% = 4. Comparison ignores repeated/trailing spaces
+    Boundaries are lower-inclusive: 60-69% = 2, 70-79% = 4,
+    80-89% = 6, 90-100% = 8. Comparison ignores repeated/trailing spaces
     but is case- and punctuation-sensitive, like a real copying exercise.
     """
     expected, typed = normalize_text(expected_text), normalize_text(typed_text)
@@ -61,18 +62,18 @@ def dictation_points(expected_text, typed_text) -> dict:
         }
     accuracy = round(difflib.SequenceMatcher(None, expected, typed).ratio() * 100, 1)
     if accuracy >= 90:
-        points = 4
+        points = 8
     elif accuracy >= 80:
-        points = 3
+        points = 6
     elif accuracy >= 70:
-        points = 2
+        points = 4
     elif accuracy >= 60:
-        points = 1
+        points = 2
     else:
         points = 0
     return {
         "available": True, "accuracy": accuracy, "points": points,
-        "note": f"{accuracy}% зөв бичсэн → {points}/4 оноо.",
+        "note": f"{accuracy}% зөв бичсэн → {points}/8 оноо.",
     }
 
 
@@ -280,6 +281,6 @@ def score_ib_exam(*, sources_text: str = "", creative_files=None,
     return {
         "criteria": criteria,
         "total_score": total,
-        "ib_score": round(total / (MAX_SCORE / MAX_IB_SCORE), 1),
+        "ib_score": int(round(total / (MAX_SCORE / MAX_IB_SCORE))),
         "feedback": feedback,
     }

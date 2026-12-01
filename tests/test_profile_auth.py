@@ -104,6 +104,31 @@ class ProfileAndFaceLoginTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertNotIn("error", response.headers["location"])
 
+    def test_teacher_student_list_shows_email(self):
+        page = self._teacher_client().get("/teacher/students")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("student1@example.com", page.text)
+        self.assertIn("Имэйл", page.text)
+
+    def test_student_can_change_own_password(self):
+        self.client.cookies.set("user_id", "2")
+        response = self.client.post("/student/profile/password", data={
+            "current_password": "oldpass",
+            "new_password": "myself123",
+            "confirm_password": "myself123",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("password_saved=1", response.headers["location"])
+        self.client.cookies.clear()
+        self.assertIn("error=1", self.client.post(
+            "/login", data={"username": "student1@example.com", "password": "oldpass"}
+        ).headers["location"])
+        login = self.client.post(
+            "/login", data={"username": "student1@example.com", "password": "myself123"}
+        )
+        self.assertEqual(login.headers["location"], "/")
+        self.assertEqual(self.client.cookies.get("user_id"), "2")
+
     def test_password_reset_requires_matching_fields(self):
         self._teacher_client()
         response = self.client.post(

@@ -3,14 +3,14 @@
 <div class="max-w-6xl mx-auto space-y-6">
   <div class="bg-white p-6 rounded-2xl border shadow-sm flex flex-wrap items-start justify-between gap-4">
     <div>
-      <a href="/student/seven11" class="text-xs text-indigo-600 hover:underline">← Seven11 шалгалтууд</a>
+      <a href="/student/seven11" class="text-xs text-indigo-600 hover:underline">← Дата анализ шалгалтууд</a>
       <h1 class="text-2xl font-bold text-[#714B67] mt-1">{{ exam.title }}</h1>
       <p class="text-sm text-slate-500">{{ exam.description or '' }}</p>
     </div>
     <div class="text-center px-5 py-3 bg-emerald-50 border border-emerald-200 rounded-xl">
       <div class="text-xs text-emerald-700">Нийт оноо</div>
-      <div class="text-3xl font-black text-emerald-800">{{ submission.total_score }} / 28</div>
-      <div class="text-xs text-emerald-700">IB {{ submission.ib_score }} / 7 · {{ result.final_100 }}/100</div>
+      <div class="text-3xl font-black text-emerald-800">{{ submission.total_score }} / 32</div>
+      <div class="text-xs text-emerald-700">IB {{ submission.ib_score }} / 8 · {{ result.final_100 }}/100</div>
     </div>
   </div>
 
@@ -19,14 +19,14 @@
     {% for letter, title in [('A','Дүгнэлт'), ('B','Эх сурвалж'), ('C','Тооцоолол'), ('D','Алдаа засах')] %}
     <div class="bg-white p-4 rounded-2xl border text-center">
       <div class="text-[11px] uppercase tracking-wide text-slate-500">Criterion {{ letter }} — {{ title }}</div>
-      <div class="text-2xl font-black text-[#714B67]">{{ c[letter] }} / 7</div>
+      <div class="text-2xl font-black text-[#714B67]">{{ c[letter] }} / 8</div>
     </div>
     {% endfor %}
   </div>
 
   <div class="bg-white p-5 rounded-2xl border text-sm space-y-2">
-    <div>Шилдэг оролдлогын зөв хувь: <b class="text-lg">{{ result.best_accuracy }}%</b> → D критери <b>{{ c.D }}/7</b></div>
-    <div class="text-xs text-slate-500">50%-аас бага → 1 · 50–60 → 2 · 61–71 → 3 · 72–83 → 4 · 84–92 → 5 · 93–96 → 6 · 97–100 → 7</div>
+    <div>Шилдэг оролдлогын зөв хувь: <b class="text-lg">{{ result.best_accuracy }}%</b> → D критери <b>{{ c.D }}/8</b></div>
+    <div class="text-xs text-slate-500">15–34% → 1 · 35–49% → 2 · 50–60% → 3 · 61–71% → 4 · 72–83% → 5 · 84–92% → 6 · 93–96% → 7 · 97–100% → 8</div>
     <div class="text-xs">Хийсэн алдаа: <b>{{ submission.wrong_count }}</b> · нийт оролдлого: <b>{{ attempts|length }}</b> · зөв талбар: <b>{{ result.correct_fields }}/{{ result.total_fields }}</b></div>
     <div class="text-xs text-slate-500">A = дүгнэлтийн зөв хариулт, B = CSV/скрипт таталт, C = тооцооллын нарийвчлал.</div>
   </div>

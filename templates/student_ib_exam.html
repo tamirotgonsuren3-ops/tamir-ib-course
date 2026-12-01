@@ -2,8 +2,8 @@
 {% block content %}
 <div class="space-y-6">
   <div>
-    <h1 class="text-2xl font-bold text-[#714B67]">IB шалгалт — 4 хэсэг</h1>
-    <p class="text-sm text-slate-500 mt-1">Интернэтээс эх сурвалж хайх, бүтээлчээр хандах, англиас монгол руу орчуулах, хурдан бичих — нийт 16 оноо (IB 0–8).</p>
+    <h1 class="text-2xl font-bold text-[#714B67]">Бичих шалгалт</h1>
+    <p class="text-sm text-slate-500 mt-1">Интернэтээс эх сурвалж хайх, бүтээлчээр хандах, англиас монгол руу орчуулах, хурдан бичих — нийт 0–32 оноо (IB 0–8).</p>
   </div>
 
   {% if request.query_params.get('error') == 'exam_inactive' %}
@@ -19,7 +19,7 @@
         <div class="text-xs text-slate-500 mt-3">⏱ {{ e.time_limit_minutes }} минут · {{ e.grade or 'Бүх анги' }}</div>
         <div class="mt-4 flex items-center justify-between gap-2">
           {% if e.submission_status in ('submitted', 'graded') %}
-            <span class="text-emerald-700 text-sm font-bold">{{ e.total_score }}/16 · IB {{ e.ib_score }}</span>
+            <span class="text-emerald-700 text-sm font-bold">{{ e.total_score }}/32 · IB {{ e.ib_score }}/8</span>
             <a href="/student/ib-exam/{{ e.id }}/result" class="px-4 py-2 bg-emerald-600 text-white text-xs font-semibold rounded-xl">Үр дүн харах</a>
           {% elif e.submission_status == 'in_progress' %}
             <span class="text-amber-600 text-xs font-semibold">Эхэлсэн</span>
