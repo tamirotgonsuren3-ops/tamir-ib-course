@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="max-w-5xl mx-auto mt-8 grid grid-cols-1 md:grid-cols-2 gap-6">
-  <div class="bg-white p-8 rounded-2xl shadow-xl border border-slate-100">
+{% set reg_err = request.query_params.get('error') %}
+{% set show_register = reg_err and reg_err != '1' %}
+<div id="auth-grid" class="max-w-5xl mx-auto mt-8 grid grid-cols-1 {{ 'md:grid-cols-2' if show_register else '' }} gap-6">
+  <div class="bg-white p-8 rounded-2xl shadow-xl border border-slate-100 {{ '' if show_register else 'max-w-xl mx-auto w-full' }}">
     <h2 class="text-2xl font-bold text-center text-[#714B67] mb-6">Нэвтрэх</h2>
     <p class="mb-4 p-3 rounded-lg bg-indigo-50 text-indigo-800 text-xs">Сурагчид имэйлээрээ нэвтэрнэ. Анхны нууц үг <b>user123</b> — нэвтэрсний дараа «Миний профайл» хэсэгт өөрөө солих боломжтой.</p>
     {% if request.query_params.get('error') == '1' %}
@@ -23,6 +25,11 @@
     </form>
     <a href="/face-login" class="mt-3 block w-full py-2.5 text-center border-2 border-[#714B67] text-[#714B67] font-semibold rounded-xl hover:bg-[#714B67] hover:text-white transition">Камераар царайгаа таниулж нэвтрэх</a>
 
+    <p class="mt-4 text-center text-sm text-slate-600">
+      Бүртгэлгүй юу?
+      <a href="#" id="show-register-link" class="font-semibold text-[#714B67] hover:underline">Бүртгүүлэх</a>
+    </p>
+
     <hr class="my-6">
     <details class="text-sm">
       <summary class="cursor-pointer font-semibold text-slate-600">Багш бүртгүүлэх</summary>
@@ -34,10 +41,12 @@
     </details>
   </div>
 
-  <div class="bg-white p-8 rounded-2xl shadow-xl border border-slate-100">
-    <h2 class="text-xl font-bold text-[#714B67] mb-2">Сурагчийн бүртгэл</h2>
+  <div id="register-section" class="{{ '' if show_register else 'hidden' }} bg-white p-8 rounded-2xl shadow-xl border border-slate-100">
+    <div class="flex items-center justify-between mb-2">
+      <h2 class="text-xl font-bold text-[#714B67]">Сурагчийн бүртгэл</h2>
+      <a href="#" id="hide-register-link" class="text-sm text-slate-500 hover:text-[#714B67]">← Нэвтрэх</a>
+    </div>
     <p class="text-xs text-slate-500 mb-4">Анги 1–12, бүлэг a/b/c (жишээ: 12a — ахлах анги).</p>
-    {% set reg_err = request.query_params.get('error') %}
     {% if reg_err and reg_err != '1' %}
       <div class="mb-4 p-3 rounded-lg bg-rose-50 text-rose-800 text-sm">
         {% if reg_err == 'invalid_grade' %}Анги буруу байна (1a–12c).{% elif reg_err == 'exists' %}Сурагчийн код, имэйл эсвэл нэр давхцаж байна.{% elif reg_err == 'photo_required' %}Зураг заавал оруулна.{% elif reg_err == 'invalid_photo' %}Зураг JPG/PNG/WEBP байх ёстой.{% else %}Бүртгэлийн алдаа. Бүх талбарыг шалгана уу.{% endif %}
@@ -81,4 +90,30 @@
     </form>
   </div>
 </div>
+<script>
+  (function () {
+    var showLink = document.getElementById('show-register-link');
+    var hideLink = document.getElementById('hide-register-link');
+    var registerSection = document.getElementById('register-section');
+    var grid = document.getElementById('auth-grid');
+    var loginCard = grid ? grid.firstElementChild : null;
+    function showRegister(e) {
+      if (e) e.preventDefault();
+      if (!registerSection) return;
+      registerSection.classList.remove('hidden');
+      if (grid) grid.classList.add('md:grid-cols-2');
+      if (loginCard) loginCard.classList.remove('max-w-xl', 'mx-auto');
+      registerSection.scrollIntoView({behavior: 'smooth', block: 'start'});
+    }
+    function hideRegister(e) {
+      if (e) e.preventDefault();
+      if (!registerSection) return;
+      registerSection.classList.add('hidden');
+      if (grid) grid.classList.remove('md:grid-cols-2');
+      if (loginCard) loginCard.classList.add('max-w-xl', 'mx-auto');
+    }
+    if (showLink) showLink.addEventListener('click', showRegister);
+    if (hideLink) hideLink.addEventListener('click', hideRegister);
+  })();
+</script>
 {% endblock %}
