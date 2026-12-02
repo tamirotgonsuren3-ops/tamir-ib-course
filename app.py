@@ -2241,6 +2241,45 @@ async def teacher_homework_update(
     )
 
 
+@app.post("/teacher/homework/{homework_id}/toggle")
+def teacher_homework_toggle(
+    homework_id: int,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    homework = _get_homework(db, homework_id)
+    if not homework or homework["created_by"] != user["id"]:
+        raise HTTPException(status_code=404)
+    new_state = 0 if homework["is_active"] else 1
+    db.execute("UPDATE homework SET is_active = ? WHERE id = ?", (new_state, homework_id))
+    db.commit()
+    referer = request.headers.get("referer", "")
+    if f"/teacher/homework/{homework_id}" in referer:
+        return RedirectResponse(f"/teacher/homework/{homework_id}?toggled=1", status_code=status.HTTP_302_FOUND)
+    return RedirectResponse("/teacher/homework?toggled=1", status_code=status.HTTP_302_FOUND)
+
+
+@app.post("/teacher/homework/{homework_id}/delete")
+def teacher_homework_delete(
+    homework_id: int,
+    user: dict = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    homework = _get_homework(db, homework_id)
+    if not homework or homework["created_by"] != user["id"]:
+        raise HTTPException(status_code=404)
+    db.execute("DELETE FROM homework_tests WHERE homework_id = ?", (homework_id,))
+    db.execute("DELETE FROM homework_submissions WHERE homework_id = ?", (homework_id,))
+    db.execute("DELETE FROM homework WHERE id = ?", (homework_id,))
+    db.commit()
+    return RedirectResponse("/teacher/homework?deleted=1", status_code=status.HTTP_302_FOUND)
+
+
 @app.get("/teacher/homework/{homework_id}/submission/{submission_id}", response_class=HTMLResponse)
 def teacher_homework_submission(
     homework_id: int,

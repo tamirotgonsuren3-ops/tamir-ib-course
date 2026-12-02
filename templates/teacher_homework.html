@@ -11,15 +11,24 @@
 
   {% if request.query_params.get('created') %}
     <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm">Гэрийн даалгавар амжилттай үүслээ.</div>
+  {% elif request.query_params.get('deleted') %}
+    <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm">Гэрийн даалгавар устгагдлаа.</div>
+  {% elif request.query_params.get('toggled') %}
+    <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm">Гэрийн даалгаврын төлөв өөрчлөгдлөө.</div>
   {% endif %}
 
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
     {% for h in homeworks %}
-      <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+      <div class="bg-white p-5 rounded-2xl shadow-sm border {% if h.is_active %}border-slate-200{% else %}border-slate-200 opacity-75{% endif %} space-y-3">
         <div class="flex justify-between items-start gap-3">
           <div>
-            <div class="flex items-center gap-2 mb-1">
+            <div class="flex flex-wrap items-center gap-2 mb-1">
               <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800">Анги: {{ h.grade if h.grade else 'Бүх анги' }}</span>
+              {% if h.is_active %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800">Идэвхтэй</span>
+              {% else %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-200 text-slate-700">Идэвхгүй</span>
+              {% endif %}
             </div>
             <h3 class="font-bold text-slate-800">{{ h.title }}</h3>
             <p class="text-xs text-slate-500 mt-1">
@@ -33,9 +42,19 @@
           </span>
         </div>
         <p class="text-sm text-slate-600 line-clamp-2">{{ h.description or 'Тайлбар оруулаагүй.' }}</p>
-        <div class="flex items-center justify-between text-xs text-slate-500 border-t pt-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-t pt-3">
           <span>Илгээлт: {{ h.submission_count }} · Шалгасан: {{ h.graded_count }}</span>
-          <a href="/teacher/homework/{{ h.id }}" class="font-semibold text-teal-700 hover:underline">Дэлгэрэнгүй →</a>
+          <div class="flex items-center gap-2">
+            <form method="POST" action="/teacher/homework/{{ h.id }}/toggle" class="inline">
+              <button type="submit" class="px-2.5 py-1 rounded-lg border text-xs font-semibold {% if h.is_active %}text-amber-700 border-amber-200 hover:bg-amber-50{% else %}text-emerald-700 border-emerald-200 hover:bg-emerald-50{% endif %}">
+                {% if h.is_active %}Унтраах{% else %}Асаах{% endif %}
+              </button>
+            </form>
+            <form method="POST" action="/teacher/homework/{{ h.id }}/delete" class="inline" onsubmit="return confirm('&quot;{{ h.title }}&quot; даалгаврыг устгах уу? Илгээлт, тестүүд мөн устна.');">
+              <button type="submit" class="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-50">Устгах</button>
+            </form>
+            <a href="/teacher/homework/{{ h.id }}" class="font-semibold text-teal-700 hover:underline">Дэлгэрэнгүй →</a>
+          </div>
         </div>
       </div>
     {% else %}

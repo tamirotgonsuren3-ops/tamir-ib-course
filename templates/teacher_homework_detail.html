@@ -10,9 +10,18 @@
         {% if homework.due_date %} · Хугацаа {{ homework.due_date.replace('T', ' ') }}{% endif %}
         · {% if homework.check_mode == 'queue' %}Дараалал горим{% else %}Шууд горим{% endif %}
         · {% if homework.check_type == 'fixed' %}Тогтмол хариулт{% else %}Тест код{% endif %}
+        · {% if homework.is_active %}<span class="text-emerald-700 font-semibold">Идэвхтэй</span>{% else %}<span class="text-slate-500 font-semibold">Идэвхгүй</span>{% endif %}
       </p>
     </div>
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+      <form method="POST" action="/teacher/homework/{{ homework.id }}/toggle" class="inline">
+        <button type="submit" class="px-4 py-2 rounded-xl border text-sm font-semibold {% if homework.is_active %}text-amber-700 border-amber-200 hover:bg-amber-50{% else %}text-emerald-700 border-emerald-200 hover:bg-emerald-50{% endif %}">
+          {% if homework.is_active %}Унтраах{% else %}Асаах{% endif %}
+        </button>
+      </form>
+      <form method="POST" action="/teacher/homework/{{ homework.id }}/delete" class="inline" onsubmit="return confirm('Энэ даалгаврыг устгах уу? Илгээлт, тестүүд мөн устна.');">
+        <button type="submit" class="px-4 py-2 rounded-xl border border-rose-200 text-rose-700 text-sm font-semibold hover:bg-rose-50">Устгах</button>
+      </form>
       <a href="/teacher/homework/{{ homework.id }}/edit" class="px-4 py-2 border text-[#714B67] text-sm font-semibold rounded-xl hover:bg-slate-50">Засах</a>
       <a href="/teacher/homework/new" class="px-4 py-2 bg-[#714B67] text-white text-sm font-semibold rounded-xl hover:bg-[#5c3c54]">+ Шинэ даалгавар</a>
     </div>
@@ -22,6 +31,8 @@
     <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm">Гэрийн даалгавар амжилттай үүслээ.</div>
   {% elif request.query_params.get('updated') %}
     <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm">Өөрчлөлт амжилттай хадгалагдлаа.</div>
+  {% elif request.query_params.get('toggled') %}
+    <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm">Гэрийн даалгаврын төлөв өөрчлөгдлөө.</div>
   {% endif %}
 
   {% if homework.source_url %}
