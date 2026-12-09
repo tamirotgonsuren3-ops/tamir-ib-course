@@ -3,7 +3,7 @@
 <div class="space-y-6">
   <div>
     <h1 class="text-2xl font-black">Улирлын дүн</h1>
-    <p class="text-sm text-slate-500 mt-1">Шалгалт бүрийн A/B/C/DCriteria (0–8) дундаж дээр сахилгын хасалт, идэвхийн оноог нэмж тооцлоо. Үр дүн: criteria_total (0–32), IB-Midterm-mark (1–7), 100 оноо.</p>
+    <p class="text-sm text-slate-500 mt-1">Улирлын дүнг авсан шалгалтуудаас <b>хамгийн өндөр нийт оноотой шалгалт</b>-аар (дундаж биш) тооцож, сахилгын хасалт, идэвхийн оноог нэмж тооцлоо. Үр дүн: criteria_total (0–32), IB-Midterm-mark (1–7), 100 оноо.</p>
   </div>
   <form method="GET" action="/student/term-grades" class="bg-white p-4 rounded-2xl border flex gap-3 items-end">
     <div><label class="block text-xs text-slate-500 mb-1">Улирал</label><select name="term_id" class="px-3 py-2 border rounded-lg">{% for t in terms %}<option value="{{ t.id }}" {% if t.id == selected_term %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></div>
@@ -34,7 +34,7 @@
         </div>
       </div>
       <div class="mt-3 text-xs text-slate-500">
-        {{ r.exam_count }} шалгалтын дундаж · D-оос хасалт −{{ r.d_deduction }} · идэвх +{{ r.activity_total }}
+        {% if r.best_exam %}Хамгийн сайн шалгалт: <b>{{ r.best_exam.title }}</b> ({{ r.best_exam.total }}/32) · {% endif %}D-оос хасалт −{{ r.d_deduction }} · идэвх +{{ r.activity_total }}
       </div>
       {% if r.penalty_records %}
         <details class="mt-3 text-xs">

@@ -6,6 +6,9 @@
       <a href="/student/ib-exam" class="text-xs text-indigo-600 hover:underline">← Шалгалтууд</a>
       <h1 class="text-2xl font-bold text-[#714B67] mt-1">{{ exam_title }}</h1>
       <p class="text-sm text-slate-500">{{ exam_description or '' }}</p>
+      {% if allow_retake %}
+        <a href="/student/ib-exam/{{ exam_id }}" class="inline-block mt-3 px-4 py-2 bg-amber-500 text-white text-xs font-semibold rounded-xl hover:bg-amber-600">Дахин өгөх</a>
+      {% endif %}
     </div>
     <div class="text-center px-5 py-3 bg-emerald-50 border border-emerald-200 rounded-xl">
       <div class="text-xs text-emerald-700">Нийт оноо</div>

@@ -94,22 +94,45 @@ class TermGradeSeven11Tests(unittest.TestCase):
         )
         self.db.commit()
 
+    def _add_override(self, criteria, total, mark, final_100, note=""):
+        self.db.execute(
+            """INSERT INTO term_grade_overrides
+               (term_id, student_id, lesson_id, final_100, ib_score, criteria_total,
+                criteria_a, criteria_b, criteria_c, criteria_d,
+                activity_a, activity_b, activity_c, activity_d, note, updated_by, updated_at)
+               VALUES (?, 2, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, 1, ?)""",
+            (self.term["id"], self.lesson_id, final_100, mark, total,
+             criteria["A"], criteria["B"], criteria["C"], criteria["D"],
+             note, self.submitted_at),
+        )
+        self.db.commit()
+
     def _breakdown(self):
         return m._term_grade_breakdown(
             self.db, self.term["id"], 2, self.lesson_id, self.grade_id
         )
 
-    def test_criteria_are_averaged_and_rounded_to_integers(self):
+    def test_term_grade_uses_best_exam_not_average(self):
         self._add_ib({"A": 4, "B": 6, "C": 6, "D": 7})
         self._add_ib({"A": 6, "B": 6, "C": 6, "D": 7})
         result = self._breakdown()
         self.assertEqual(result["exam_count"], 2)
-        self.assertEqual(result["criteria_avg"], {"A": 5, "B": 6, "C": 6, "D": 7})
-        self.assertEqual(result["criteria_total"], 24)
+        self.assertEqual(result["criteria_best"], {"A": 6, "B": 6, "C": 6, "D": 7})
+        self.assertEqual(result["criteria_avg"], {"A": 6, "B": 6, "C": 6, "D": 7})
+        self.assertEqual(result["best_exam_total"], 25)
+        self.assertEqual(result["criteria_total"], 25)
         self.assertEqual(result["final_mark"], 6)
         self.assertEqual(result["final_100"], 86)
         for letter in "ABCD":
             self.assertIsInstance(result["criteria_final"][letter], int)
+
+    def test_best_exam_is_picked_across_exam_types(self):
+        self._add_ib({"A": 8, "B": 8, "C": 8, "D": 8})
+        self._add_seven11({"A": 4, "B": 4, "C": 4, "D": 4})
+        result = self._breakdown()
+        self.assertEqual(result["best_exam_kind"], "ib")
+        self.assertEqual(result["criteria_final"], {"A": 8, "B": 8, "C": 8, "D": 8})
+        self.assertEqual(result["criteria_total"], 32)
 
     def test_activity_points_fill_lowest_criteria_first_with_cap(self):
         self._add_ib({"A": 5, "B": 6, "C": 6, "D": 7})
@@ -159,6 +182,59 @@ class TermGradeSeven11Tests(unittest.TestCase):
         self.assertEqual(result["final_mark"], 7)
         self.assertEqual(result["final_100"], 100)
         self.assertEqual(result["override_note"], "Гараар зассан")
+
+    def test_legacy_average_snapshot_is_ignored_in_favor_of_best_exam(self):
+        self._add_ib({"A": 4, "B": 4, "C": 4, "D": 4})
+        self._add_ib({"A": 8, "B": 8, "C": 8, "D": 8})
+        self._add_override({"A": 6, "B": 6, "C": 6, "D": 6}, 24, 6, 86)
+        result = self._breakdown()
+        self.assertTrue(result["legacy_override_ignored"])
+        self.assertEqual(result["criteria_final"], {"A": 8, "B": 8, "C": 8, "D": 8})
+        self.assertEqual(result["final_100"], 100)
+
+    def test_legacy_stale_totals_are_recalculated_from_edited_criteria(self):
+        self._add_ib({"A": 0, "B": 8, "C": 8, "D": 0})
+        self._add_override({"A": 8, "B": 8, "C": 8, "D": 0}, 16, 4, 57)
+        result = self._breakdown()
+        self.assertTrue(result["override_derived_stale"])
+        self.assertEqual(result["criteria_total"], 24)
+        self.assertEqual(result["final_mark"], 6)
+        self.assertEqual(result["final_100"], 86)
+
+    def test_editing_criteria_recalculates_term_grade(self):
+        self._add_ib({"A": 4, "B": 4, "C": 4, "D": 4})
+        self.client.cookies.set("user_id", "1")
+        response = self.client.post("/teacher/term-grades", data={
+            "term_id": self.term["id"], "grade_id": self.grade_id,
+            "lesson_id": self.lesson_id,
+            "crit_A_2": "8", "crit_B_2": "8", "crit_C_2": "8", "crit_D_2": "8",
+            "final_2": "",
+        })
+        self.assertEqual(response.status_code, 302)
+        result = self._breakdown()
+        self.assertEqual(result["criteria_total"], 32)
+        self.assertEqual(result["final_mark"], 7)
+        self.assertEqual(result["final_100"], 100)
+        row = self.db.execute(
+            "SELECT * FROM term_grade_overrides WHERE term_id = ? AND student_id = 2 AND lesson_id = ?",
+            (self.term["id"], self.lesson_id),
+        ).fetchone()
+        self.assertIsNone(row["criteria_total"])
+        self.assertIsNone(row["ib_score"])
+        self.assertIsNone(row["final_100"])
+
+    def test_untouched_students_do_not_get_frozen_overrides(self):
+        self._add_ib({"A": 4, "B": 4, "C": 4, "D": 4})
+        self.client.cookies.set("user_id", "1")
+        self.client.post("/teacher/term-grades", data={
+            "term_id": self.term["id"], "grade_id": self.grade_id,
+            "lesson_id": self.lesson_id,
+            "crit_A_2": "4", "crit_B_2": "4", "crit_C_2": "4", "crit_D_2": "4",
+            "act_A_2": "0", "act_B_2": "0", "act_C_2": "0", "act_D_2": "0",
+            "total_2": "16", "mark_2": "4", "final_2": "57", "note_2": "",
+        })
+        count = self.db.execute("SELECT COUNT(*) FROM term_grade_overrides").fetchone()[0]
+        self.assertEqual(count, 0)
 
     def test_student_name_links_to_calendar_with_both_signs(self):
         self._add_ib({"A": 5, "B": 6, "C": 6, "D": 7})

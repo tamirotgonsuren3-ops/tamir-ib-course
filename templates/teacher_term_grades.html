@@ -7,9 +7,10 @@
       <h1 class="text-2xl font-black mt-1">Улирлын дүн</h1>
       <p class="text-xs text-slate-500 mt-1">
         Шалгалт бүрийн A/B/C/D шалгуур <b>бүхэл 0–8</b> оноотой. Улирлын критерий =
-        бүх шалгалтын тухайнCriteria дунджаар (бүхэл тоо болгон дугуйлна). Сахилгын хасалт D-ээс,
-        <b>идэвхийн оноо</b> хамгийн багаCriteria-аас эхлэн A→D дарааллаар, нэгCriteria дээд тал нь 8 хүртэл нэмэгдэнэ.
-        Үр дүн: <b>criteria_total</b> (0–32), <b>IB-Midterm-mark</b> (1–7), <b>100 оноо</b>. Бүх талбарыг багш засаж болно.
+        сурагчийн авсан шалгалтуудаас <b>хамгийн өндөр нийт оноотой шалгалт</b> (дундаж биш).
+        Сахилгын хасалт D-ээс, <b>идэвхийн оноо</b> хамгийн багаCriteria-аас эхлэн A→D дарааллаар,
+        нэгCriteria дээд тал нь 8 хүртэл нэмэгдэнэ. Үр дүн: <b>criteria_total</b> (0–32),
+        <b>IB-Midterm-mark</b> (1–7), <b>100 оноо</b>. Бүх талбарыг багш засаж болно.
       </p>
     </div>
     <a href="/teacher/data-transfer" class="text-sm font-semibold text-teal-700 hover:underline">CSV экспорт/импорт →</a>
@@ -29,7 +30,7 @@
     <button class="bg-slate-700 text-white px-4 py-2 rounded-lg text-sm">Харуулах</button>
   </form>
 
-  <form method="POST" action="/teacher/term-grades" class="bg-white rounded-2xl border overflow-hidden">
+  <form id="term-grades-form" method="POST" action="/teacher/term-grades" class="bg-white rounded-2xl border overflow-hidden">
     <input type="hidden" name="term_id" value="{{ selected_term }}">
     <input type="hidden" name="grade_id" value="{{ selected_grade }}">
     <input type="hidden" name="lesson_id" value="{{ selected_lesson }}">
@@ -54,21 +55,21 @@
               <a href="/teacher/timetable?term_id={{ selected_term }}&grade_id={{ selected_grade }}&student_id={{ s.id }}" class="text-[#714B67] hover:underline">{{ s.name }} {{ s.surname }}</a>
               <div class="text-slate-400">{{ s.email or s.student_code or s.username }}</div>
             </td>
-            <td class="p-2 text-center">{{ s.ib_exam_count }} Бичих<div class="text-slate-400">{{ s.seven11_exam_count }} Дата анализ</div></td>
+            <td class="p-2 text-center">{{ s.ib_exam_count }} Бичих<div class="text-slate-400">{{ s.seven11_exam_count }} Дата анализ</div>{% if s.best_exam %}<div class="text-[10px] text-emerald-700 whitespace-nowrap">Шилдэг: {{ s.best_exam.title }} ({{ s.best_exam.total }}/32)</div>{% endif %}</td>
             {% for letter in criteria_letters %}
               {% set addition = s.activity_additions.get(letter, 0) %}
               <td class="p-2 text-center">
-                <input name="crit_{{ letter }}_{{ s.id }}" value="{{ s.criteria_final.get(letter, 0) }}" class="w-11 px-1 py-1 border rounded text-center {% if s.overridden %}bg-amber-50{% endif %}">
+                <input name="crit_{{ letter }}_{{ s.id }}" data-crit="{{ letter }}" value="{{ s.criteria_final.get(letter, 0) }}" class="w-11 px-1 py-1 border rounded text-center {% if s.overridden %}bg-amber-50{% endif %}">
                 <div class="text-[10px] text-rose-700 whitespace-nowrap">{{ s.criteria_base.get(letter, 0) }}{% if addition %}+(улаанаар {{ addition }} идэвх){% endif %}={{ s.criteria_final.get(letter, 0) }}</div>
-                <input name="act_{{ letter }}_{{ s.id }}" value="{{ addition }}" title="идэвхийн оноо" class="w-11 px-1 py-0.5 border rounded text-center text-rose-700">
+                <input name="act_{{ letter }}_{{ s.id }}" data-act="{{ letter }}" data-base="{{ s.criteria_base.get(letter, 0) }}" value="{{ addition }}" title="идэвхийн оноо" class="w-11 px-1 py-0.5 border rounded text-center text-rose-700">
               </td>
             {% endfor %}
             <td class="p-2 text-center">
-              <input name="total_{{ s.id }}" value="{{ s.criteria_total }}" class="w-14 px-1 py-1 border rounded text-center">
-              <div class="text-[10px] text-slate-400">тооцсон {{ s.computed_mark }} · {{ s.computed_100 }} / 100</div>
+              <input name="total_{{ s.id }}" data-total="1" value="{{ s.criteria_total }}" class="w-14 px-1 py-1 border rounded text-center">
+              <div class="text-[10px] text-slate-400" data-computed>тооцсон {{ s.computed_mark }} · {{ s.computed_100 }} / 100</div>
             </td>
-            <td class="p-2 text-center"><input name="mark_{{ s.id }}" value="{{ s.final_mark }}" class="w-12 px-1 py-1 border rounded text-center"></td>
-            <td class="p-2 text-center"><input name="final_{{ s.id }}" value="{{ s.final_100 }}" class="w-14 px-1 py-1 border rounded text-center {% if s.overridden %}bg-amber-50{% endif %}"></td>
+            <td class="p-2 text-center"><input name="mark_{{ s.id }}" data-mark="1" value="{{ s.final_mark }}" class="w-12 px-1 py-1 border rounded text-center"></td>
+            <td class="p-2 text-center"><input name="final_{{ s.id }}" data-final="1" value="{{ s.final_100 }}" class="w-14 px-1 py-1 border rounded text-center {% if s.overridden %}bg-amber-50{% endif %}"></td>
             <td class="p-2">
               <a href="/teacher/timetable?term_id={{ selected_term }}&grade_id={{ selected_grade }}&student_id={{ s.id }}" class="text-indigo-700 hover:underline">Календарь →</a>
               {% for rec in s.penalty_records %}
@@ -93,9 +94,88 @@
       </table>
     </div>
     <div class="p-4 border-t flex flex-wrap items-center justify-between gap-3">
-      <div class="text-[11px] text-slate-500">Бүх талбарыг өөрчилж хадгалбал автоматаар тооцсон дүнг дарж бичнэ. Хоосон хадгалбал дарж бичсэн дүн устна.</div>
+      <div class="text-[11px] text-slate-500">Шалгуур оноо засахад criteria_total, IB-Midterm-mark, 100 оноо автоматаар дахин тооцогдоно. Зөвхөн зассан талбар хадгалагдаж, хоосон хадгалбал автоматаар тооцсон утга руу буцна.</div>
       <button class="bg-[#714B67] text-white px-5 py-2 rounded-lg text-sm">Дүн хадгалах</button>
     </div>
   </form>
 </div>
+<script>
+  (function () {
+    var form = document.getElementById('term-grades-form');
+    if (!form) return;
+    var bands = [[5, 1], [9, 2], [14, 3], [18, 4], [23, 5], [27, 6], [32, 7]];
+    function clamp(value, low, high) { return Math.max(low, Math.min(high, value)); }
+    function intValue(input) {
+      var value = parseInt(input && input.value ? input.value : '0', 10);
+      return isNaN(value) ? 0 : value;
+    }
+    function markFromTotal(total) {
+      if (total <= 0) return 0;
+      for (var i = 0; i < bands.length; i += 1) {
+        if (total <= bands[i][0]) return bands[i][1];
+      }
+      return 7;
+    }
+    function markTo100(mark) { return Math.round(mark / 7 * 100); }
+    function rowOf(element) { return element.closest('tr'); }
+    function critInput(row, letter) { return row.querySelector('[data-crit="' + letter + '"]'); }
+    function totalInput(row) { return row.querySelector('[data-total]'); }
+    function markInput(row) { return row.querySelector('[data-mark]'); }
+    function finalInput(row) { return row.querySelector('[data-final]'); }
+    function computedLabel(row) { return row.querySelector('[data-computed]'); }
+    function recalcTotal(row) {
+      var total = 0;
+      row.querySelectorAll('[data-crit]').forEach(function (input) { total += intValue(input); });
+      total = clamp(total, 0, 32);
+      totalInput(row).value = total;
+      return total;
+    }
+    function recalcFromTotal(row) {
+      var total = clamp(intValue(totalInput(row)), 0, 32);
+      totalInput(row).value = total;
+      var mark = markFromTotal(total);
+      markInput(row).value = mark;
+      finalInput(row).value = markTo100(mark);
+      var label = computedLabel(row);
+      if (label) label.textContent = 'тооцсон ' + mark + ' · ' + markTo100(mark) + ' / 100';
+    }
+    function recalcFromMark(row) {
+      var mark = clamp(intValue(markInput(row)), 0, 7);
+      markInput(row).value = mark;
+      finalInput(row).value = markTo100(mark);
+    }
+    form.querySelectorAll('[data-crit]').forEach(function (input) {
+      input.addEventListener('input', function () {
+        var row = rowOf(input);
+        recalcTotal(row);
+        recalcFromTotal(row);
+      });
+    });
+    form.querySelectorAll('[data-act]').forEach(function (input) {
+      input.addEventListener('input', function () {
+        var row = rowOf(input);
+        var letter = input.getAttribute('data-act');
+        var base = parseInt(input.getAttribute('data-base') || '0', 10);
+        var activity = clamp(intValue(input), 0, 8);
+        input.value = activity;
+        var crit = critInput(row, letter);
+        if (crit) crit.value = clamp(base + activity, 0, 8);
+        recalcTotal(row);
+        recalcFromTotal(row);
+      });
+    });
+    form.querySelectorAll('[data-total]').forEach(function (input) {
+      input.addEventListener('input', function () {
+        var row = rowOf(input);
+        input.value = clamp(intValue(input), 0, 32);
+        recalcFromTotal(row);
+      });
+    });
+    form.querySelectorAll('[data-mark]').forEach(function (input) {
+      input.addEventListener('input', function () {
+        recalcFromMark(rowOf(input));
+      });
+    });
+  })();
+</script>
 {% endblock %}

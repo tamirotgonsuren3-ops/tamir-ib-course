@@ -46,7 +46,7 @@ from face_auth import (
     verify_image as verify_face_image,
 )
 
-app = FastAPI(title="EduPath IB & Odoo ERP Learning Platform")
+app = FastAPI(title="Shildeg exam")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_LESSONS = os.path.join(BASE_DIR, "uploads", "lessons")
@@ -176,6 +176,16 @@ def _parse_int(value, default: int = 0, minimum: int = 0, maximum: int = 100000)
     except (TypeError, ValueError):
         return default
     return max(minimum, min(maximum, number))
+
+
+def _form_score(form, name: str, maximum: int) -> tuple[bool, Optional[int]]:
+    """(present, value) for a submitted score. A blank value means "reset" (None)."""
+    if name not in form:
+        return False, None
+    raw = str(form.get(name) or "").strip()
+    if not raw:
+        return True, None
+    return True, _parse_int(raw, 0, 0, maximum)
 
 
 def _safe_upload_name(original, prefix: str, allowed: set[str]) -> str | None:
@@ -652,12 +662,16 @@ def init_db():
         time_limit_minutes INTEGER NOT NULL DEFAULT 30,
         translation_check INTEGER NOT NULL DEFAULT 0,
         b_no_paste INTEGER NOT NULL DEFAULT 0,
+        allow_retake INTEGER NOT NULL DEFAULT 0,
         is_active INTEGER NOT NULL DEFAULT 1,
         created_by INTEGER,
         created_at INTEGER,
         updated_at INTEGER
     )''')
-    _ensure_columns(c, "ib_exams", {"b_no_paste": "b_no_paste INTEGER NOT NULL DEFAULT 0"})
+    _ensure_columns(c, "ib_exams", {
+        "b_no_paste": "b_no_paste INTEGER NOT NULL DEFAULT 0",
+        "allow_retake": "allow_retake INTEGER NOT NULL DEFAULT 0",
+    })
     c.execute('''CREATE TABLE IF NOT EXISTS ib_exam_submissions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         exam_id INTEGER NOT NULL,
@@ -860,15 +874,20 @@ def _session_ids(db: sqlite3.Connection, term_id: int, lesson_id: int, grade_id:
 
 
 def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
-                          lesson_id: int, grade_id: int) -> dict:
+                          lesson_id: int, grade_id: int, apply_override: bool = True) -> dict:
     """Term grade built from the term's written and data-analysis exams.
 
-    Every exam criterion is an integer 0-8. Each criterion is averaged over all
-    exams of the term and rounded to an integer. Discipline deductions come off
-    D; activity points (positive discipline records) are then spread over A-D,
-    lowest criterion first with an alphabetical tie-break, capped at 8.
-    Outputs: criteria_total (0-32), IB-Midterm-mark (1-7 bands), and that mark
-    converted to an integer 0-100 score.
+    Every exam criterion is an integer 0-8. The exam with the highest total
+    score becomes the term's base criteria (the best exam, not the average).
+    Discipline deductions come off D; activity points (positive discipline
+    records) are then spread over A-D, lowest criterion first with an
+    alphabetical tie-break, capped at 8. Outputs: criteria_total (0-32),
+    IB-Midterm-mark (1-7 bands), and that mark converted to an integer 0-100
+    score.
+
+    ``apply_override=False`` returns the automatically computed grade only,
+    ignoring any teacher override. Legacy overrides created by the old
+    average-every-exam save flow are detected and ignored/repaired here.
     """
     term = db.execute("SELECT start_date, end_date FROM academic_terms WHERE id = ?", (term_id,)).fetchone()
     term_start = (term["start_date"] if term else "") or "0000-01-01"
@@ -890,7 +909,6 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
     ).fetchall()
 
     exams = []
-    criteria_sum = {letter: 0 for letter in CRITERION_LETTERS}
     for row in exam_rows:
         saved = _load_json_object(row["criteria_json"])
         per_exam = {}
@@ -900,9 +918,8 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
             except (TypeError, ValueError):
                 points = 0
             per_exam[letter] = points
-            criteria_sum[letter] += points
         exams.append({
-            "id": row["exam_id"], "title": row["title"],
+            "id": row["exam_id"], "title": row["title"], "kind": "ib",
             "criteria": per_exam, "total": sum(per_exam.values()),
         })
 
@@ -929,33 +946,56 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
             except (TypeError, ValueError):
                 points = 0
             per_exam[letter] = points
-            criteria_sum[letter] += points
         total_score = sum(per_exam.values())
         mark = midterm_mark(total_score)
         seven11_exams.append({
-            "id": row["exam_id"], "title": row["title"], "criteria": per_exam,
-            "total": total_score, "ib": mark, "final_100": mark_to_100(mark),
+            "id": row["exam_id"], "title": row["title"], "kind": "seven11",
+            "criteria": per_exam, "total": total_score,
+            "ib": mark, "final_100": mark_to_100(mark),
         })
 
     ib_exam_count = len(exams)
     seven11_exam_count = len(seven11_exams)
     exam_count = ib_exam_count + seven11_exam_count
-    criteria_avg = {
-        letter: int(round(criteria_sum[letter] / exam_count)) if exam_count else 0
-        for letter in CRITERION_LETTERS
-    }
+    # The term grade comes from the best exam (highest criteria_total), not the average.
+    ib_best = max(exams, key=lambda e: e["total"]) if exams else None
+    seven11_best = max(seven11_exams, key=lambda e: e["total"]) if seven11_exams else None
+    best_candidates = [exam for exam in (ib_best, seven11_best) if exam]
+    best_exam = max(best_candidates, key=lambda e: e["total"]) if best_candidates else None
+    criteria_best = (
+        dict(best_exam["criteria"]) if best_exam
+        else {letter: 0 for letter in CRITERION_LETTERS}
+    )
+    criteria_avg = dict(criteria_best)
     ib_avg_total = int(round(sum(e["total"] for e in exams) / ib_exam_count)) if ib_exam_count else 0
     seven11_avg_total = (int(round(sum(e["total"] for e in seven11_exams) / seven11_exam_count))
                          if seven11_exam_count else 0)
+    ib_best_total = ib_best["total"] if ib_best else 0
+    seven11_best_total = seven11_best["total"] if seven11_best else 0
     ib_component = {
-        "count": ib_exam_count, "avg_total": ib_avg_total,
-        "ib": midterm_mark(ib_avg_total), "final_100": mark_to_100(midterm_mark(ib_avg_total)),
+        "count": ib_exam_count, "avg_total": ib_avg_total, "best_total": ib_best_total,
+        "ib": midterm_mark(ib_best_total), "final_100": mark_to_100(midterm_mark(ib_best_total)),
+        "best_title": ib_best["title"] if ib_best else "",
     }
     seven11_component = {
         "count": seven11_exam_count, "avg_total": seven11_avg_total,
-        "ib": midterm_mark(seven11_avg_total),
-        "final_100": mark_to_100(midterm_mark(seven11_avg_total)),
+        "best_total": seven11_best_total,
+        "ib": midterm_mark(seven11_best_total),
+        "final_100": mark_to_100(midterm_mark(seven11_best_total)),
+        "best_title": seven11_best["title"] if seven11_best else "",
     }
+
+    # Old versions saved the averaged term grade as a full override on every save.
+    # Keep the old average around so those legacy rows can be detected and repaired.
+    all_exams = exams + seven11_exams
+    legacy_criteria = {
+        letter: (int(round(sum(e["criteria"][letter] for e in all_exams) / exam_count))
+                 if exam_count else 0)
+        for letter in CRITERION_LETTERS
+    }
+    legacy_total = sum(legacy_criteria.values())
+    legacy_mark = midterm_mark(legacy_total)
+    legacy_100 = mark_to_100(legacy_mark)
 
     # Discipline evidence inside the term. Attendance-generated records are excluded.
     evidence_rows = db.execute(
@@ -987,7 +1027,7 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
     d_deduction = min(CRITERION_MAX, int(penalty_raw + max(0, -conduct_points)))
     activity_points = int(activity_raw + max(0, conduct_points))
 
-    d_before = criteria_avg["D"]
+    d_before = criteria_best["D"]
     base = dict(criteria_avg)
     base["D"] = max(0, d_before - d_deduction)
     activity_additions = distribute_activity(base, activity_points)
@@ -998,39 +1038,88 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
     computed_mark = midterm_mark(criteria_total)
     computed_100 = mark_to_100(computed_mark)
 
-    override = db.execute(
-        "SELECT * FROM term_grade_overrides WHERE term_id = ? AND student_id = ? AND lesson_id = ?",
-        (term_id, student_id, lesson_id),
-    ).fetchone()
+    override = None
+    if apply_override:
+        row = db.execute(
+            "SELECT * FROM term_grade_overrides WHERE term_id = ? AND student_id = ? AND lesson_id = ?",
+            (term_id, student_id, lesson_id),
+        ).fetchone()
+        override = dict(row) if row else None
     overridden = False
     override_note = ""
+    legacy_override_ignored = False
+    override_derived_stale = False
     if override:
-        override_note = (override["note"] or "")
-        for letter in CRITERION_LETTERS:
-            value = override[f"criteria_{letter.lower()}"]
-            if value is not None:
-                criteria_final[letter] = max(0, min(CRITERION_MAX, int(value)))
+        note = (override["note"] or "").strip()
+        crit_columns = {
+            letter: override[f"criteria_{letter.lower()}"] for letter in CRITERION_LETTERS
+        }
+        act_columns = {
+            letter: override[f"activity_{letter.lower()}"] for letter in CRITERION_LETTERS
+        }
+        derived_columns = (
+            override["criteria_total"], override["ib_score"], override["final_100"]
+        )
+        fully_set = (
+            exam_count > 0 and not note
+            and all(value is not None for value in crit_columns.values())
+            and all(value is not None for value in act_columns.values())
+            and all(value is not None for value in derived_columns)
+        )
+        if fully_set:
+            crit = {letter: int(crit_columns[letter]) for letter in CRITERION_LETTERS}
+            stored_total, stored_mark, stored_100 = (int(value) for value in derived_columns)
+            matches_legacy = all(
+                crit[letter] == legacy_criteria[letter] for letter in CRITERION_LETTERS
+            )
+            derived_consistent = (
+                stored_total == sum(crit.values())
+                and stored_mark == midterm_mark(stored_total)
+                and stored_100 == mark_to_100(stored_mark)
+            )
+            derived_is_legacy = (
+                stored_total == legacy_total
+                and stored_mark == legacy_mark
+                and stored_100 == legacy_100
+            )
+            if matches_legacy and derived_consistent:
+                # Pure snapshot of the old averaged grade: ignore it.
+                override = None
+                legacy_override_ignored = True
+            elif not matches_legacy and derived_is_legacy:
+                # Only criteria were edited previously; stored total/mark/100 are
+                # stale auto values, so recalculate them from the criteria.
+                override["criteria_total"] = None
+                override["ib_score"] = None
+                override["final_100"] = None
+                override_derived_stale = True
+        if override:
+            override_note = (override["note"] or "")
+            for letter in CRITERION_LETTERS:
+                value = override[f"criteria_{letter.lower()}"]
+                if value is not None:
+                    criteria_final[letter] = max(0, min(CRITERION_MAX, int(value)))
+                    overridden = True
+                extra = override[f"activity_{letter.lower()}"]
+                if extra is not None:
+                    activity_additions[letter] = max(0, min(CRITERION_MAX, int(extra)))
+                    overridden = True
+            if override["criteria_total"] is not None:
+                criteria_total = max(0, min(IB_EXAM_MAX_TOTAL, int(override["criteria_total"])))
                 overridden = True
-            extra = override[f"activity_{letter.lower()}"]
-            if extra is not None:
-                activity_additions[letter] = max(0, min(CRITERION_MAX, int(extra)))
+            else:
+                criteria_total = sum(criteria_final.values())
+            if override["ib_score"] is not None:
+                final_mark = max(0, min(7, int(override["ib_score"])))
                 overridden = True
-        if override["criteria_total"] is not None:
-            criteria_total = max(0, min(IB_EXAM_MAX_TOTAL, int(override["criteria_total"])))
-            overridden = True
-        else:
-            criteria_total = sum(criteria_final.values())
-        if override["ib_score"] is not None:
-            final_mark = max(0, min(7, int(override["ib_score"])))
-            overridden = True
-        else:
-            final_mark = midterm_mark(criteria_total)
-        if override["final_100"] is not None:
-            final_100 = max(0, min(100, int(override["final_100"])))
-            overridden = True
-        else:
-            final_100 = mark_to_100(final_mark)
-    else:
+            else:
+                final_mark = midterm_mark(criteria_total)
+            if override["final_100"] is not None:
+                final_100 = max(0, min(100, int(override["final_100"])))
+                overridden = True
+            else:
+                final_100 = mark_to_100(final_mark)
+    if override is None:
         final_mark, final_100 = computed_mark, computed_100
 
     return {
@@ -1042,7 +1131,13 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
         "ib_component": ib_component,
         "seven11_component": seven11_component,
         "seven11_exams": seven11_exams,
+        "best_exam": best_exam,
+        "best_exam_id": best_exam["id"] if best_exam else None,
+        "best_exam_title": best_exam["title"] if best_exam else "",
+        "best_exam_total": best_exam["total"] if best_exam else 0,
+        "best_exam_kind": best_exam["kind"] if best_exam else "",
         "criteria_avg": criteria_avg,
+        "criteria_best": criteria_best,
         "criteria_base": base,
         "criteria_final": criteria_final,
         "activity_additions": activity_additions,
@@ -1067,6 +1162,8 @@ def _term_grade_breakdown(db: sqlite3.Connection, term_id: int, student_id: int,
         "final_100": final_100,
         "overridden": overridden,
         "override_note": override_note,
+        "legacy_override_ignored": legacy_override_ignored,
+        "override_derived_stale": override_derived_stale,
     }
 
 
@@ -1198,13 +1295,21 @@ def login(
     c = db.cursor()
     c.execute("SELECT * FROM users WHERE username = ? AND password = ?", (identifier, password))
     user = c.fetchone()
-    # Сурагчид имэйл хаягаараа нэвтрэх боломжтой (багш зөвхөн нэрээрээ).
-    if not user and "@" in identifier:
-        c.execute(
-            "SELECT * FROM users WHERE lower(email) = ? AND password = ? AND role = 'student'",
-            (identifier.lower(), password),
-        )
-        user = c.fetchone()
+    # Сурагчид имэйл хаягаар (мөн нэр/кодоор) нэвтрэх боломжтой.
+    # SQLite-ийн lower() зөвхөн ASCII-г буулгадаг тул таарлыг Python дээр хийнэ.
+    if not user and identifier:
+        needle = identifier.casefold()
+        for row in c.execute(
+            "SELECT * FROM users WHERE password = ? AND role = 'student'", (password,)
+        ).fetchall():
+            candidates = (
+                (row["email"] or "").strip().casefold(),
+                (row["username"] or "").strip().casefold(),
+                (row["student_code"] or "").strip().casefold(),
+            )
+            if needle in candidates:
+                user = row
+                break
     if not user:
         return RedirectResponse(url="/login?error=1", status_code=status.HTTP_302_FOUND)
     response = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
@@ -3084,6 +3189,7 @@ def _ib_exam_form_values(form):
         "dictation_text": str(form.get("dictation_text") or "").strip() or None,
         "translation_check": 1 if enabled("translation_check") else 0,
         "b_no_paste": 1 if enabled("b_no_paste") else 0,
+        "allow_retake": 1 if enabled("allow_retake") else 0,
         "image": form.get("prompt_image"),
     }
 
@@ -3163,14 +3269,14 @@ async def teacher_ib_exam_create(request: Request, user: dict = Depends(get_curr
     db.execute(
         """INSERT INTO ib_exams
            (title, description, grade, lesson_id, prompt_image_path, dictation_text,
-            time_limit_minutes, translation_check, b_no_paste,
+            time_limit_minutes, translation_check, b_no_paste, allow_retake,
             is_active, created_by, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
         (
             values["title"], values["description"], values["grade"], values["lesson_id"],
             saved[0] if saved else None, values["dictation_text"],
             values["time_limit_minutes"], values["translation_check"], values["b_no_paste"],
-            user["id"], now, now,
+            values["allow_retake"], user["id"], now, now,
         ),
     )
     db.commit()
@@ -3200,12 +3306,13 @@ async def teacher_ib_exam_edit(exam_id: int, request: Request,
         """UPDATE ib_exams
            SET title = ?, description = ?, grade = ?, lesson_id = ?, prompt_image_path = ?,
                dictation_text = ?, time_limit_minutes = ?, translation_check = ?,
-               b_no_paste = ?, updated_at = ?
+               b_no_paste = ?, allow_retake = ?, updated_at = ?
            WHERE id = ?""",
         (
             values["title"], values["description"], values["grade"], values["lesson_id"],
             image_path, values["dictation_text"], values["time_limit_minutes"],
-            values["translation_check"], values["b_no_paste"], int(time.time()), exam_id,
+            values["translation_check"], values["b_no_paste"], values["allow_retake"],
+            int(time.time()), exam_id,
         ),
     )
     db.commit()
@@ -3240,6 +3347,23 @@ def teacher_ib_exam_toggle_b_paste(exam_id: int, user: dict = Depends(get_curren
     )
     db.commit()
     return RedirectResponse(f"/teacher/ib-exam/{exam_id}", status_code=status.HTTP_302_FOUND)
+
+
+@app.post("/teacher/ib-exam/{exam_id}/toggle-retake")
+def teacher_ib_exam_toggle_retake(exam_id: int, user: dict = Depends(get_current_user),
+                                  db: sqlite3.Connection = Depends(get_db)):
+    """Allow or block students from retaking this exam."""
+    if not user or user["role"] != "teacher":
+        raise HTTPException(status_code=403)
+    exam = db.execute("SELECT allow_retake FROM ib_exams WHERE id = ?", (exam_id,)).fetchone()
+    if not exam:
+        raise HTTPException(status_code=404)
+    db.execute(
+        "UPDATE ib_exams SET allow_retake = ?, updated_at = ? WHERE id = ?",
+        (0 if exam["allow_retake"] else 1, int(time.time()), exam_id),
+    )
+    db.commit()
+    return RedirectResponse(f"/teacher/ib-exam/{exam_id}?retake_toggled=1", status_code=status.HTTP_302_FOUND)
 
 
 @app.get("/teacher/ib-exam/{exam_id}", response_class=HTMLResponse)
@@ -3368,7 +3492,20 @@ def student_ib_exam_take(exam_id: int, request: Request,
         (exam_id, user["id"]),
     ).fetchone()
     if sub and sub["status"] in ("submitted", "graded"):
-        return RedirectResponse(f"/student/ib-exam/{exam_id}/result", status_code=status.HTTP_302_FOUND)
+        if exam["allow_retake"]:
+            db.execute(
+                """UPDATE ib_exam_submissions
+                   SET status = 'in_progress', answers_json = '{}', criteria_json = NULL,
+                       total_score = NULL, ib_score = NULL, feedback_json = NULL,
+                       started_at = ?, submitted_at = NULL, timed_out = 0,
+                       manual_note = NULL, graded_at = NULL
+                   WHERE id = ?""",
+                (now, sub["id"]),
+            )
+            db.commit()
+            sub = db.execute("SELECT * FROM ib_exam_submissions WHERE id = ?", (sub["id"],)).fetchone()
+        else:
+            return RedirectResponse(f"/student/ib-exam/{exam_id}/result", status_code=status.HTTP_302_FOUND)
     if sub:
         submission_id = sub["id"]
         started_at = sub["started_at"] or now
@@ -3451,7 +3588,7 @@ def student_ib_exam_result(exam_id: int, request: Request,
     if not user or user["role"] != "student":
         return RedirectResponse("/login")
     sub = db.execute(
-        """SELECT s.*, e.title AS exam_title, e.description
+        """SELECT s.*, e.title AS exam_title, e.description, e.allow_retake
            FROM ib_exam_submissions s JOIN ib_exams e ON e.id = s.exam_id
            WHERE s.exam_id = ? AND s.student_id = ?""",
         (exam_id, user["id"]),
@@ -3463,6 +3600,7 @@ def student_ib_exam_result(exam_id: int, request: Request,
         context={
             "user": user, "exam_id": exam_id,
             "exam_title": sub["exam_title"], "exam_description": sub["description"],
+            "allow_retake": bool(sub["allow_retake"]),
             "submission": dict(sub),
             "criteria": _load_json_object(sub["criteria_json"]),
             "answers": _load_json_object(sub["answers_json"]),
@@ -4440,29 +4578,152 @@ async def teacher_term_grades_save(request: Request, user: dict = Depends(get_cu
         student_id = _parse_int(str(key).replace("final_", ""), 0)
         if not student_id:
             continue
-        values: dict[str, int | None] = {}
-        note = str(form.get(f"note_{student_id}") or "").strip()
-        has_value = bool(note)
+
+        existing = db.execute(
+            "SELECT * FROM term_grade_overrides WHERE term_id = ? AND student_id = ? AND lesson_id = ?",
+            (term_id, student_id, lesson_id),
+        ).fetchone()
+        computed = _term_grade_breakdown(
+            db, term_id, student_id, lesson_id, grade_id, apply_override=False
+        )
+        current = _term_grade_breakdown(db, term_id, student_id, lesson_id, grade_id)
+        if current.get("legacy_override_ignored"):
+            existing = None
+        elif current.get("override_derived_stale") and existing:
+            existing = dict(existing)
+            existing["criteria_total"] = None
+            existing["ib_score"] = None
+            existing["final_100"] = None
+
+        crit_values: dict[str, int] = {}
+        crit_storage: dict[str, Optional[int]] = {}
+        act_storage: dict[str, Optional[int]] = {}
+        crit_changed = False
+        act_changed = False
         for letter in CRITERION_LETTERS:
-            raw = str(form.get(f"crit_{letter}_{student_id}") or "").strip()
-            values[f"criteria_{letter.lower()}"] = _parse_int(raw, 0, 0, CRITERION_MAX) if raw else None
-            has_value = has_value or bool(raw)
-            raw = str(form.get(f"act_{letter}_{student_id}") or "").strip()
-            values[f"activity_{letter.lower()}"] = _parse_int(raw, 0, 0, CRITERION_MAX) if raw else None
-            has_value = has_value or bool(raw)
-        for field, prefix, cap in (
-            ("criteria_total", "total", IB_EXAM_MAX_TOTAL),
-            ("ib_score", "mark", 7),
-            ("final_100", "final", 100),
-        ):
-            raw = str(form.get(f"{prefix}_{student_id}") or "").strip()
-            values[field] = _parse_int(raw, 0, 0, cap) if raw else None
-            has_value = has_value or bool(raw)
-        if not has_value:
-            db.execute(
-                "DELETE FROM term_grade_overrides WHERE term_id = ? AND student_id = ? AND lesson_id = ?",
-                (term_id, student_id, lesson_id),
-            )
+            column = letter.lower()
+            present, value = _form_score(form, f"crit_{letter}_{student_id}", CRITERION_MAX)
+            current_value = int(current["criteria_final"].get(letter, 0) or 0)
+            if not present:
+                new_value = current_value
+                stored_crit = existing[f"criteria_{column}"] if existing else None
+            elif value is None:
+                new_value = int(computed["criteria_final"].get(letter, 0) or 0)
+                stored_crit = None
+                crit_changed = crit_changed or new_value != current_value
+            elif value != current_value:
+                new_value, stored_crit = value, value
+                crit_changed = True
+            else:
+                new_value = current_value
+                stored_crit = existing[f"criteria_{column}"] if existing else None
+            crit_values[letter] = new_value
+            crit_storage[letter] = stored_crit
+
+            present, act_value = _form_score(form, f"act_{letter}_{student_id}", CRITERION_MAX)
+            current_act = int(current["activity_additions"].get(letter, 0) or 0)
+            if not present:
+                new_act = current_act
+                stored_act = existing[f"activity_{column}"] if existing else None
+            elif act_value is None:
+                new_act = int(computed["activity_additions"].get(letter, 0) or 0)
+                stored_act = None
+                act_changed = act_changed or new_act != current_act
+            elif act_value != current_act:
+                new_act, stored_act = act_value, act_value
+                act_changed = True
+            else:
+                new_act = current_act
+                stored_act = existing[f"activity_{column}"] if existing else None
+            act_storage[letter] = stored_act
+
+            # Editing only the activity points moves the criterion score with it.
+            if new_act != current_act and new_value == current_value:
+                base = int(current["criteria_base"].get(letter, 0) or 0)
+                adjusted = max(0, min(CRITERION_MAX, base + new_act))
+                if adjusted != new_value:
+                    crit_values[letter] = adjusted
+                    crit_storage[letter] = adjusted
+                    crit_changed = True
+
+        # Criteria_total / IB mark / 100 score are recalculated from the edited
+        # criteria unless the teacher explicitly changed that field itself.
+        total_present, total_value = _form_score(form, f"total_{student_id}", IB_EXAM_MAX_TOTAL)
+        current_total = int(current["criteria_total"] or 0)
+        recomputed_total = sum(crit_values.values())
+        total_edited = total_present and (total_value is None or total_value != current_total)
+        if not total_present:
+            target_total = current_total
+            stored_total = existing["criteria_total"] if existing else None
+        elif total_value is None:
+            target_total = recomputed_total
+            stored_total = None
+        elif total_value != current_total:
+            target_total = total_value
+            stored_total = None if (crit_changed and total_value == recomputed_total) else total_value
+        elif crit_changed:
+            target_total = recomputed_total
+            stored_total = None
+        else:
+            target_total = current_total
+            stored_total = existing["criteria_total"] if existing else None
+        total_recalc = crit_changed or total_edited
+
+        mark_present, mark_value = _form_score(form, f"mark_{student_id}", 7)
+        current_mark = int(current["final_mark"] or 0)
+        recomputed_mark = midterm_mark(target_total)
+        mark_edited = mark_present and (mark_value is None or mark_value != current_mark)
+        if not mark_present:
+            target_mark = current_mark
+            stored_mark = existing["ib_score"] if existing else None
+        elif mark_value is None:
+            target_mark = recomputed_mark
+            stored_mark = None
+        elif mark_value != current_mark:
+            target_mark = mark_value
+            stored_mark = None if (total_recalc and mark_value == recomputed_mark) else mark_value
+        elif total_recalc:
+            target_mark = recomputed_mark
+            stored_mark = None
+        else:
+            target_mark = current_mark
+            stored_mark = existing["ib_score"] if existing else None
+        mark_recalc = total_recalc or mark_edited
+
+        final_present, final_value = _form_score(form, f"final_{student_id}", 100)
+        current_final = int(current["final_100"] or 0)
+        recomputed_final = mark_to_100(target_mark)
+        final_edited = final_present and (final_value is None or final_value != current_final)
+        if not final_present:
+            stored_final = existing["final_100"] if existing else None
+        elif final_value is None:
+            stored_final = None
+        elif final_value != current_final:
+            stored_final = None if (mark_recalc and final_value == recomputed_final) else final_value
+        elif mark_recalc:
+            stored_final = None
+        else:
+            stored_final = existing["final_100"] if existing else None
+
+        note = str(form.get(f"note_{student_id}") or "").strip()
+        existing_note = (existing["note"] or "") if existing else ""
+        note_changed = note != existing_note
+        field_changed = crit_changed or act_changed or total_edited or mark_edited or final_edited
+        if not field_changed and not note_changed:
+            continue
+
+        stored_values: dict[str, Optional[int]] = {
+            "final_100": stored_final, "ib_score": stored_mark,
+            "criteria_total": stored_total,
+            **{f"criteria_{letter.lower()}": value for letter, value in crit_storage.items()},
+            **{f"activity_{letter.lower()}": value for letter, value in act_storage.items()},
+        }
+        if not note and all(value is None for value in stored_values.values()):
+            if existing:
+                db.execute(
+                    "DELETE FROM term_grade_overrides WHERE term_id = ? AND student_id = ? AND lesson_id = ?",
+                    (term_id, student_id, lesson_id),
+                )
             continue
         db.execute(
             """INSERT INTO term_grade_overrides
@@ -4479,10 +4740,9 @@ async def teacher_term_grades_save(request: Request, user: dict = Depends(get_cu
                    activity_c = excluded.activity_c, activity_d = excluded.activity_d,
                    note = excluded.note, updated_by = excluded.updated_by,
                    updated_at = excluded.updated_at""",
-            (term_id, student_id, lesson_id, values["final_100"], values["ib_score"],
-             values["criteria_total"], values["criteria_a"], values["criteria_b"],
-             values["criteria_c"], values["criteria_d"], values["activity_a"],
-             values["activity_b"], values["activity_c"], values["activity_d"],
+            (term_id, student_id, lesson_id, stored_final, stored_mark, stored_total,
+             crit_storage["A"], crit_storage["B"], crit_storage["C"], crit_storage["D"],
+             act_storage["A"], act_storage["B"], act_storage["C"], act_storage["D"],
              note, user["id"], int(time.time())),
         )
         saved += 1

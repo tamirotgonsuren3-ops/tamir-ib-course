@@ -64,6 +64,21 @@ class ProfileAndFaceLoginTests(unittest.TestCase):
         self.assertEqual(response.headers["location"], "/")
         self.assertEqual(self.client.cookies.get("user_id"), "2")
 
+    def test_student_can_login_with_non_ascii_email_case_insensitive(self):
+        db = sqlite3.connect(m.DB_PATH)
+        db.execute(
+            "INSERT INTO users (username, password, role, grade, name, surname, student_code, email) "
+            "VALUES ('student2', 'unitpass', 'student', '10a', 'Сурагч', 'Х', 'ST-2', 'tserЭн@example.com')"
+        )
+        db.commit()
+        db.close()
+        response = self.client.post(
+            "/login", data={"username": "tserэн@example.com", "password": "unitpass"}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["location"], "/")
+        self.assertIsNotNone(self.client.cookies.get("user_id"))
+
     def test_email_login_requires_correct_password(self):
         response = self.client.post(
             "/login", data={"username": "student1@example.com", "password": "wrong"}

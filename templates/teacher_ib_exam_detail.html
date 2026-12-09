@@ -14,10 +14,15 @@
           {% if exam.b_no_paste %}B: copy/paste ХААГДСАН — нээх{% else %}B: copy/paste хаах (зивэх горим){% endif %}
         </button>
       </form>
+      <form action="/teacher/ib-exam/{{ exam.id }}/toggle-retake" method="POST">
+        <button class="px-4 py-2 text-sm font-semibold rounded-xl border {% if exam.allow_retake %}bg-amber-500 text-white border-amber-600 hover:bg-amber-600{% else %}bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200{% endif %}">
+          {% if exam.allow_retake %}Exam retake: НЭЭЛТТЭЙ — хаах{% else %}Exam retake: хаалттай — нээх{% endif %}
+        </button>
+      </form>
     </div>
   </div>
 
-  {% if request.query_params.get('updated') or request.query_params.get('saved') %}
+  {% if request.query_params.get('updated') or request.query_params.get('saved') or request.query_params.get('retake_toggled') %}
     <div class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-sm">Хадгалагдлаа.</div>
   {% elif request.query_params.get('error') == 'missing_title' %}
     <div class="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-sm">Гарчиг заавал оруулна уу.</div>
@@ -73,6 +78,10 @@
       <label class="flex items-start gap-2 text-xs text-slate-600">
         <input type="checkbox" name="b_no_paste" {% if exam.b_no_paste %}checked{% endif %} class="mt-0.5 text-[#714B67]">
         <span>B хэсэгт copy/paste хаах (зивэх горим)</span>
+      </label>
+      <label class="flex items-start gap-2 text-xs text-slate-600">
+        <input type="checkbox" name="allow_retake" {% if exam.allow_retake %}checked{% endif %} class="mt-0.5 text-[#714B67]">
+        <span><b>Exam retake</b> — сурагчид шалгалтыг дахин өгөхийг зөвшөөрөх</span>
       </label>
       <button class="w-full py-2 bg-[#714B67] text-white rounded-xl text-sm font-semibold">Хадгалах</button>
     </form>
